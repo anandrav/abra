@@ -76,6 +76,26 @@ pub fn expect_exit_code(src: &str, val: u8) {
     assert_eq!(code, val as i32);
 }
 
+pub fn expect_output(src: &str, output: &str) {
+    let temp = TempFile::new();
+    unwrap_or_panic(compile_to_native(
+        "main.abra",
+        MockFileProvider::single_file(src),
+        &temp.path,
+    ));
+    let result = Command::new(&temp.path)
+        .output()
+        .expect("failed to run Abra program");
+    assert!(
+        result.status.success(),
+        "Abra program failed with {}: {}",
+        result.status,
+        String::from_utf8_lossy(&result.stderr),
+    );
+    let stdout = String::from_utf8(result.stdout).expect("stdout is not valid UTF-8");
+    assert_eq!(stdout, output);
+}
+
 // pub fn should_fail(src: &str) {
 //     compile_bytecode("main.abra", MockFileProvider::single_file(src)).unwrap_err();
 // }

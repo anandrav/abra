@@ -4,8 +4,8 @@
 
 mod helper;
 
-use crate::helper::expect_exit_code;
 use crate::helper::unwrap_or_panic;
+use crate::helper::{expect_exit_code, expect_output};
 use abra_core::MockFileProvider;
 use abra_core::compile_bytecode;
 use abra_core::vm::Runtime;
@@ -190,4 +190,13 @@ fn recurse(done: bool) -> int {
 }
 "#;
     expect_exit_code(src, 7);
+}
+
+#[ignore]
+#[test]
+fn hello_world() {
+    let src = r#"
+println('hello world')
+"#;
+    expect_output(src, "hello world");
 }
