@@ -9,6 +9,8 @@ use crate::vm::AbraInt;
 use utils::hash::HashMap;
 
 pub(crate) struct Program {
+    pub(crate) main: Function,
+    // Function IDs are indices into this vector.
     pub(crate) funcs: Vec<Function>,
 }
 
@@ -24,9 +26,15 @@ impl MirContext {
 }
 
 pub(crate) struct Function {
+    pub(crate) params: Vec<Parameter>,
     pub(crate) body: Expr,
     pub(crate) ret_ty: Monotype,
     pub(crate) fully_qualified_name: String,
+}
+
+pub(crate) struct Parameter {
+    pub(crate) pat: Pat,
+    pub(crate) ty: Monotype,
 }
 
 #[derive(Debug)]

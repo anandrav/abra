@@ -86,3 +86,108 @@ exit(x)
 "#;
     expect_exit_code(src, 2);
 }
+
+#[test]
+fn functions_arithmetic() {
+    let src = r#"
+let x = add(2, 3)
+exit(x)
+
+fn add(x, y) {
+    x + y
+}
+"#;
+    expect_exit_code(src, 5);
+}
+
+#[test]
+fn functions_named_args_out_of_order() {
+    let src = r#"
+exit(choose(y = 9, x = 2, flag = true))
+
+fn choose(flag: bool, x: int, y: int) {
+    if flag { x } else { y }
+}
+"#;
+    expect_exit_code(src, 2);
+}
+
+#[test]
+fn functions_mixed_named_and_default_args() {
+    let src = r#"
+exit(choose(true, y = 9) + choose(false))
+
+fn choose(flag: bool, x: int = 2, y: int = 3) {
+    if flag { x } else { y }
+}
+"#;
+    expect_exit_code(src, 5);
+}
+
+#[test]
+fn functions_nested_calls_and_parameter_shadowing() {
+    let src = r#"
+exit(add(twice(2), twice(3)))
+
+fn twice(x) {
+    { let x = 99 }
+    add(x, x)
+}
+
+fn add(x, y) {
+    x + y
+}
+"#;
+    expect_exit_code(src, 10);
+}
+
+#[test]
+fn functions_called_only_from_another_function() {
+    let src = r#"
+exit(twice(3))
+
+fn twice(x) {
+    add(x, x)
+}
+
+fn add(x, y) {
+    x + y
+}
+"#;
+    expect_exit_code(src, 6);
+}
+
+#[test]
+fn functions_polymorphic_parameters_and_returns() {
+    let src = r#"
+let flag = identity(true)
+exit(if flag { identity(7) } else { 0 })
+
+fn identity(x: T) -> T { x }
+"#;
+    expect_exit_code(src, 7);
+}
+
+#[test]
+fn functions_void_and_no_args() {
+    let src = r#"
+noop(9)
+exit(answer())
+
+fn noop(x: int) { let y = x }
+fn answer() { 7 }
+"#;
+    expect_exit_code(src, 7);
+}
+
+#[test]
+fn functions_recursive() {
+    let src = r#"
+exit(recurse(false))
+
+fn recurse(done: bool) -> int {
+    if done { 7 } else { recurse(true) }
+}
+"#;
+    expect_exit_code(src, 7);
+}

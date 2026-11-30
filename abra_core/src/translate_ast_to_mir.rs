@@ -7,10 +7,8 @@ use crate::mir::MirContext;
 use crate::statics::typecheck::{Monotype, SolvedType};
 use crate::statics::{Declaration, FuncResolutionKind, StaticsContext, Type};
 use crate::translate_helpers::*;
-use std::mem;
 use std::mem::take;
 use std::rc::Rc;
-use utils::hash::HashMap;
 use utils::id_set::IdSet;
 
 // TODO: weird to import from bytecode translation stuff, so clean up by putting in a common file later?
@@ -23,7 +21,6 @@ pub(crate) struct Translator {
 #[derive(Default)]
 pub(crate) struct TranslatorState {
     func_ids: IdSet<FuncDesc>, // associate each function description with a unique id
-    func_mirs: HashMap<u32, mir::Function>, // map unique id to generated function
 
     func_queue: Vec<FuncDesc>,
 
@@ -66,7 +63,7 @@ impl Translator {
         let mut funcs = vec![];
 
         // main function
-        if let Some(main_ast) = self.file_asts.first() {
+        let main = if let Some(main_ast) = self.file_asts.first() {
             let mut stmts = vec![];
             for item in main_ast.items.iter() {
                 match &*item.kind {
@@ -85,27 +82,29 @@ impl Translator {
                 span: main_ast.loc.clone(),
                 id: NodeId::new(),
             };
-            funcs.push(mir::Function {
+            mir::Function {
+                params: vec![],
                 body,
                 ret_ty: Monotype::Void,
                 fully_qualified_name: "abra_main".to_string(),
-            })
-        }
+            }
+        } else {
+            unreachable!("program has no main file")
+        };
 
         while !st.func_queue.is_empty() {
             // Generate mir for function bodies
-            let mut iteration = Vec::new();
-            mem::swap(&mut (iteration), &mut st.func_queue);
-            for desc in iteration {
+            for desc in take(&mut st.func_queue) {
                 let func_mir = self.translate_func(&desc, st);
 
                 let id = st.func_ids.get_id(&desc);
-                st.func_mirs.insert(id, func_mir);
+                assert_eq!(id as usize, funcs.len());
+                funcs.push(func_mir);
             }
         }
 
         let mir_context = take(&mut st.mir_context);
-        (mir::Program { funcs }, mir_context)
+        (mir::Program { main, funcs }, mir_context)
     }
 
     fn get_ty(&self, mono: &MonomorphEnv, node: AstNode) -> Option<Type> {
@@ -131,15 +130,34 @@ impl Translator {
                     mono.update(&func_signature, overloaded_signature);
                 }
 
-                let SolvedType::Function(_, ret_ty) = func_signature else { unreachable!() };
+                let SolvedType::Function(arg_tys, ret_ty) = func_signature else { unreachable!() };
+                let mut params = Vec::new();
+                for (index, arg) in def.args.iter().enumerate() {
+                    let ty = &arg_tys[index];
+                    let id = NodeId::new();
+                    st.mir_context.resolution_map.insert(id, arg.name.node());
+                    params.push(mir::Parameter {
+                        pat: mir::Pat {
+                            kind: mir::PatKind::Binding(arg.name.v.clone()),
+                            span: arg.name.loc.clone(),
+                            id,
+                        },
+                        ty: ty.subst(&mono).monotype().unwrap(),
+                    });
+                }
                 let ret_ty = ret_ty.subst(&mono).monotype().unwrap();
 
                 let body = self.translate_expr(&def.body, st, &mono);
 
                 mir::Function {
+                    params,
                     body,
                     ret_ty,
-                    fully_qualified_name: "abra_main".to_string(),
+                    fully_qualified_name: format!(
+                        "{}__{}",
+                        desc.fully_qualified_name(&self.statics),
+                        st.func_ids.get_id(desc)
+                    ),
                 }
             }
         }
@@ -221,7 +239,7 @@ impl Translator {
                 ExprKind::Variable(_) => {
                     let decl = &self.statics.resolution_map[&func.id];
                     let args: Vec<mir::Expr> = if let Some(reordered_args) =
-                        self.statics.function_call_arg_order.get(&func.id).cloned()
+                        self.statics.function_call_arg_order.get(&expr.id).cloned()
                     {
                         reordered_args
                             .iter()
@@ -287,10 +305,16 @@ impl Translator {
             Some(self.get_ty(mono, func_node).unwrap())
         };
 
-        st.func_ids.insert(FuncDesc {
+        let desc = FuncDesc {
             kind: FuncKind::NamedFunc(f.clone()),
             overloaded_signature: overload_ty,
-        })
+        };
+        if let Some(id) = st.func_ids.try_get_id(&desc) {
+            return id;
+        }
+        let id = st.func_ids.insert(desc.clone());
+        st.func_queue.push(desc);
+        id
     }
 
     fn translate_pat(&self, pat: &Rc<Pat>, st: &mut TranslatorState) -> mir::Pat {

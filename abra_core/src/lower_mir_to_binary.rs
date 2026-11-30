@@ -20,6 +20,7 @@ pub struct LoweringContext {
     module: ObjectModule,
 
     exit_id: FuncId,
+    function_declarations: Vec<FuncId>,
 }
 
 // Used when lowering a single function
@@ -76,6 +77,7 @@ pub(crate) fn lower(program: mir::Program, mir_context: MirContext, output_path:
         mir_context,
         module,
         exit_id,
+        function_declarations: vec![],
     };
 
     let abra_main = ctx.lower_program(&program);
@@ -126,14 +128,20 @@ pub(crate) fn lower(program: mir::Program, mir_context: MirContext, output_path:
 }
 
 impl LoweringContext {
-    fn lower_program(&mut self, program: &mir::Program) -> FuncId {
+    fn lower_program(&mut self, mir_program: &mir::Program) -> FuncId {
         let mut function_signatures: Vec<Signature> = vec![];
-        let mut function_declarations: Vec<FuncId> = vec![];
-        for func in program.funcs.iter() {
-            let sig = self.module.make_signature();
+        for func in mir_program
+            .funcs
+            .iter()
+            .chain(std::iter::once(&mir_program.main))
+        {
+            let mut sig = self.module.make_signature();
+            for param in &func.params {
+                sig.params.push(AbiParam::new(Self::lower_type(&param.ty)));
+            }
             match &func.ret_ty {
                 Monotype::Void => {}
-                _ => unimplemented!(),
+                ty => sig.returns.push(AbiParam::new(Self::lower_type(ty))),
             }
             function_signatures.push(sig);
             let func_id = self
@@ -144,22 +152,35 @@ impl LoweringContext {
                     function_signatures.last().unwrap(),
                 )
                 .unwrap(); // TODO: don't unwrap
-            function_declarations.push(func_id);
+            self.function_declarations.push(func_id);
         }
 
-        for (index, func) in program.funcs.iter().enumerate() {
+        for (index, func) in mir_program
+            .funcs
+            .iter()
+            .chain(std::iter::once(&mir_program.main))
+            .enumerate()
+        {
             let mut context = self.module.make_context();
             context.func.signature = function_signatures[index].clone();
 
             self.lower_function(func, &mut context.func);
 
-            let declaration = function_declarations[index];
+            let declaration = self.function_declarations[index];
             self.module
                 .define_function(declaration, &mut context)
                 .unwrap(); // TODO: don't unwrap
         }
 
-        function_declarations[0]
+        *self.function_declarations.last().unwrap()
+    }
+
+    fn lower_type(ty: &Monotype) -> ir::Type {
+        match ty {
+            Monotype::Int => types::I64,
+            Monotype::Bool => types::I8,
+            _ => unimplemented!("native type: {ty:?}"),
+        }
     }
 
     fn lower_function(&mut self, func: &Function, ir: &mut ir::Function) {
@@ -168,11 +189,23 @@ impl LoweringContext {
         let mut builder = FunctionBuilder::new(ir, &mut builder_context);
 
         let block = builder.create_block();
+        builder.append_block_params_for_function_params(block);
         builder.switch_to_block(block);
 
         let mut function_context = FunctionContext::new(builder);
-        self.lower_expr(&func.body, &mut function_context);
-        function_context.builder.ins().return_(&[]); // TODO: return value(s)
+        for (index, param) in func.params.iter().enumerate() {
+            let value = function_context.builder.block_params(block)[index];
+            self.bind_variable(&param.pat, value, &mut function_context);
+        }
+        let value = self.lower_expr(&func.body, &mut function_context);
+        let return_value = match func.ret_ty {
+            Monotype::Void => None,
+            _ => Some(value.expect("function must produce a return value")),
+        };
+        function_context
+            .builder
+            .ins()
+            .return_(return_value.as_slice());
 
         function_context.builder.seal_block(block);
         function_context.builder.finalize(config);
@@ -252,25 +285,43 @@ impl LoweringContext {
                 let variable = func.variables[&node];
                 Some(func.builder.use_var(variable))
             }
+            ExprKind::FuncCall(func_id, args) => {
+                let args: Vec<_> = args
+                    .iter()
+                    .map(|arg| self.lower_expr(arg, func).unwrap())
+                    .collect();
+                let callee = self.module.declare_func_in_func(
+                    self.function_declarations[*func_id as usize],
+                    func.builder.func,
+                );
+                let call = func.builder.ins().call(callee, &args);
+                func.builder.inst_results(call).first().copied()
+            }
             _ => unimplemented!("{:#?}", expr.kind),
+        }
+    }
+
+    fn bind_variable(&mut self, pat: &mir::Pat, value: Value, func: &mut FunctionContext) {
+        match &pat.kind {
+            PatKind::Binding(_) => {
+                let node = self.mir_context.resolution_map[&pat.id].clone();
+                let ty = func.builder.func.dfg.value_type(value);
+                let variable = func.builder.declare_var(ty);
+                func.builder.def_var(variable, value);
+                func.variables.insert(node, variable);
+            }
+            _ => unimplemented!("{:#?}", pat.kind),
         }
     }
 
     fn lower_stmt(&mut self, stmt: &Stmt, func: &mut FunctionContext) -> Option<Value> {
         match &stmt.kind {
             StmtKind::Expr(e) => self.lower_expr(e, func),
-            StmtKind::Let(pat, expr) => match &pat.kind {
-                PatKind::Binding(_s) => {
-                    let value = self.lower_expr(expr, func).unwrap();
-                    let node = self.mir_context.resolution_map[&pat.id].clone();
-                    let ty = func.builder.func.dfg.value_type(value);
-                    let variable = func.builder.declare_var(ty);
-                    func.builder.def_var(variable, value);
-                    func.variables.insert(node, variable);
-                    None
-                }
-                _ => unimplemented!("{:#?}", pat.kind),
-            },
+            StmtKind::Let(pat, expr) => {
+                let value = self.lower_expr(expr, func).unwrap();
+                self.bind_variable(pat, value, func);
+                None
+            }
             StmtKind::Assign(lhs, rhs) => match &lhs.kind {
                 ExprKind::Variable(_) => {
                     let value = self.lower_expr(rhs, func).unwrap();
