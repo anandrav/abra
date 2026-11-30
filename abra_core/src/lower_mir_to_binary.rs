@@ -28,6 +28,7 @@ pub struct FunctionContext<'a> {
     builder: FunctionBuilder<'a>,
 
     variables: HashMap<AstNode, Variable>,
+    function_refs: HashMap<FuncId, ir::FuncRef>,
 }
 
 impl<'a> FunctionContext<'a> {
@@ -35,7 +36,15 @@ impl<'a> FunctionContext<'a> {
         Self {
             builder,
             variables: Default::default(),
+            function_refs: Default::default(),
         }
+    }
+
+    fn function_ref(&mut self, func_id: FuncId, module: &mut ObjectModule) -> ir::FuncRef {
+        *self
+            .function_refs
+            .entry(func_id)
+            .or_insert_with(|| module.declare_func_in_func(func_id, self.builder.func))
     }
 }
 
@@ -200,7 +209,7 @@ impl LoweringContext {
         let value = self.lower_expr(&func.body, &mut function_context);
         let return_value = match func.ret_ty {
             Monotype::Void => None,
-            _ => Some(value.expect("function must produce a return value")),
+            _ => Some(value.unwrap()),
         };
         function_context
             .builder
@@ -263,9 +272,7 @@ impl LoweringContext {
                 IntrinsicOperation::Exit => {
                     let arg = self.lower_expr(&args[0], func).unwrap();
                     let converted_arg = func.builder.ins().ireduce(types::I32, arg);
-                    let exit_ref = self
-                        .module
-                        .declare_func_in_func(self.exit_id, func.builder.func); // TODO: don't create a ref every time exit is lowered, there should be one per function
+                    let exit_ref = func.function_ref(self.exit_id, &mut self.module);
                     func.builder.ins().call(exit_ref, &[converted_arg]);
                     None
                 }
@@ -290,9 +297,9 @@ impl LoweringContext {
                     .iter()
                     .map(|arg| self.lower_expr(arg, func).unwrap())
                     .collect();
-                let callee = self.module.declare_func_in_func(
+                let callee = func.function_ref(
                     self.function_declarations[*func_id as usize],
-                    func.builder.func,
+                    &mut self.module,
                 );
                 let call = func.builder.ins().call(callee, &args);
                 func.builder.inst_results(call).first().copied()
