@@ -20,7 +20,7 @@ pub struct LoweringContext {
     module: ObjectModule,
 
     exit_id: FuncId,
-    print_string2_id: FuncId,
+    print_string_id: FuncId,
     function_declarations: Vec<FuncId>,
     string_literals: HashMap<String, DataId>,
 }
@@ -97,12 +97,12 @@ pub(crate) fn lower(
             .unwrap()
     };
 
-    let print_string2_id = {
+    let print_string_id = {
         let mut sig = module.make_signature();
         sig.params
             .push(AbiParam::new(module.target_config().pointer_type()));
         module
-            .declare_function("print_string2", Linkage::Import, &sig)
+            .declare_function("print_string", Linkage::Import, &sig)
             .unwrap()
     };
 
@@ -110,7 +110,7 @@ pub(crate) fn lower(
         mir_context,
         module,
         exit_id,
-        print_string2_id,
+        print_string_id,
         function_declarations: vec![],
         string_literals: HashMap::default(),
     };
@@ -334,9 +334,9 @@ impl LoweringContext {
                 self.lower_stmt(stmts.last().unwrap(), func)
             }
             ExprKind::Intrinsic(op, args) => match op {
-                IntrinsicOperation::PrintString2 => {
+                IntrinsicOperation::PrintString => {
                     let arg = self.lower_expr(&args[0], func).unwrap();
-                    let print_ref = func.function_ref(self.print_string2_id, &mut self.module);
+                    let print_ref = func.function_ref(self.print_string_id, &mut self.module);
                     func.builder.ins().call(print_ref, &[arg]);
                     None
                 }

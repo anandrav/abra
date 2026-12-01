@@ -240,11 +240,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let host_func_args: HostFunctionArgs =
                             HostFunctionArgs::from_vm(&mut *thread, pending_host_func);
                         match host_func_args {
-                            HostFunctionArgs::PrintString(s) => {
-                                print!("{s}");
-                                io::stdout().flush().unwrap();
-                                HostFunctionRet::PrintString.into_vm(&mut *thread);
-                            }
                             HostFunctionArgs::EprintString(s) => {
                                 eprint!("{s}");
                                 io::stderr().flush().unwrap();

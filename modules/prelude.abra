@@ -1,7 +1,4 @@
 #host
-fn print_string(s: string) -> void
-
-#host
 fn eprint_string(s: string) -> void
 
 #host
@@ -408,8 +405,8 @@ fn println(x: T ToString) {
 }
 
 fn println2(s: string) {
-    print_string2(s)
-    print_string2('\n')
+    print_string(s)
+    print_string('\n')
 }
 
 fn eprint(x: T ToString) { eprint_string(ToString.str(x)) }

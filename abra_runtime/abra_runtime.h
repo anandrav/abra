@@ -8,8 +8,6 @@ typedef struct {
     char data[];
 } AbraString;
 
-void print_string(char*);
-
-void print_string2(const AbraString*);
+void print_string(const AbraString*);
 
 #endif

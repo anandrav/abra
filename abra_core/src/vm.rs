@@ -19,6 +19,7 @@ use std::error::Error;
 #[cfg(feature = "ffi")]
 use std::ffi::c_void;
 use std::fmt::Debug;
+use std::io::{self, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, mpsc};
@@ -858,6 +859,7 @@ pub enum Instr {
     ReturnVoid,
     Stop, // used when returning from main function
     HostFunc(u16),
+    PrintString,
     Panic,
     Exit,
     SpawnTask(u16, ProgramCounter),
@@ -2435,6 +2437,11 @@ impl VmGreenThread {
             Instr::HostFunc(eff) => {
                 self.pending_host_func = Some(eff);
                 return false;
+            }
+            Instr::PrintString => {
+                let s = self.pop().view_string(self);
+                print!("{s}");
+                io::stdout().flush().unwrap();
             }
             Instr::CallForeign(_func_id) => {
                 if cfg!(not(feature = "ffi")) {

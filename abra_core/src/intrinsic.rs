@@ -80,7 +80,7 @@ pub enum IntrinsicOperation {
     ConcatStrings,
     StringNthByte,
     StringCountBytes,
-    PrintString2,
+    PrintString,
 
     ArrayGet,
     ArraySet,
@@ -238,7 +238,7 @@ impl IntrinsicOperation {
                 TypeVar::make_int(reason.clone()),
                 reason.clone(),
             ),
-            IntrinsicOperation::PrintString2 => TypeVar::make_func(
+            IntrinsicOperation::PrintString => TypeVar::make_func(
                 vec![TypeVar::make_string(reason.clone())],
                 TypeVar::make_void(reason.clone()),
                 reason.clone(),
