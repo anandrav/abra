@@ -99,9 +99,13 @@ pub fn compile_to_native(
 
     let mir_translator = translate_ast_to_mir::Translator::new(ctx, file_asts);
     let (mir, mir_context) = mir_translator.translate();
-    lower_mir_to_binary::lower(mir, mir_context, output_file);
-
-    Ok(())
+    lower_mir_to_binary::lower(mir, mir_context, output_file).map_err(|error| ErrorSummary {
+        msg: format!(
+            "Could not build native executable '{}': {error}",
+            output_file.display()
+        ),
+        more: None,
+    })
 }
 
 fn compile_(

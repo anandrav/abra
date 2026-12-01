@@ -407,6 +407,11 @@ fn println(x: T ToString) {
     print_string(ToString.str(x) .. "\n")
 }
 
+fn println2(s: string) {
+    print_string2(s)
+    print_string2('\n')
+}
+
 fn eprint(x: T ToString) { eprint_string(ToString.str(x)) }
 fn eprintln(x: T ToString) {
     eprint_string(ToString.str(x) .. "\n")

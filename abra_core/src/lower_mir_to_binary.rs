@@ -5,7 +5,7 @@ use crate::mir::{Expr, ExprKind, Function, MirContext, PatKind, Stmt, StmtKind};
 use crate::statics::typecheck::Monotype;
 use cranelift::codegen::ir;
 use cranelift::prelude::*;
-use cranelift_module::{FuncId, Linkage, Module};
+use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use std::fs;
 use std::path::PathBuf;
@@ -20,7 +20,9 @@ pub struct LoweringContext {
     module: ObjectModule,
 
     exit_id: FuncId,
+    print_string2_id: FuncId,
     function_declarations: Vec<FuncId>,
+    string_literals: HashMap<String, DataId>,
 }
 
 // Used when lowering a single function
@@ -29,6 +31,7 @@ pub struct FunctionContext<'a> {
 
     variables: HashMap<AstNode, Variable>,
     function_refs: HashMap<FuncId, ir::FuncRef>,
+    data_refs: HashMap<DataId, ir::GlobalValue>,
 }
 
 impl<'a> FunctionContext<'a> {
@@ -37,6 +40,7 @@ impl<'a> FunctionContext<'a> {
             builder,
             variables: Default::default(),
             function_refs: Default::default(),
+            data_refs: Default::default(),
         }
     }
 
@@ -46,9 +50,20 @@ impl<'a> FunctionContext<'a> {
             .entry(func_id)
             .or_insert_with(|| module.declare_func_in_func(func_id, self.builder.func))
     }
+
+    fn data_ref(&mut self, data_id: DataId, module: &ObjectModule) -> ir::GlobalValue {
+        *self
+            .data_refs
+            .entry(data_id)
+            .or_insert_with(|| module.declare_data_in_func(data_id, self.builder.func))
+    }
 }
 
-pub(crate) fn lower(program: mir::Program, mir_context: MirContext, output_path: &PathBuf) {
+pub(crate) fn lower(
+    program: mir::Program,
+    mir_context: MirContext,
+    output_path: &PathBuf,
+) -> std::io::Result<()> {
     let isa = {
         let mut builder = settings::builder();
 
@@ -82,11 +97,22 @@ pub(crate) fn lower(program: mir::Program, mir_context: MirContext, output_path:
             .unwrap()
     };
 
+    let print_string2_id = {
+        let mut sig = module.make_signature();
+        sig.params
+            .push(AbiParam::new(module.target_config().pointer_type()));
+        module
+            .declare_function("print_string2", Linkage::Import, &sig)
+            .unwrap()
+    };
+
     let mut ctx = LoweringContext {
         mir_context,
         module,
         exit_id,
+        print_string2_id,
         function_declarations: vec![],
+        string_literals: HashMap::default(),
     };
 
     let abra_main = ctx.lower_program(&program);
@@ -124,16 +150,33 @@ pub(crate) fn lower(program: mir::Program, mir_context: MirContext, output_path:
 
     let object_contents = ctx.module.finish().emit().unwrap();
     let object = TempFile::new();
-    fs::write(&object.path, object_contents).unwrap();
+    fs::write(&object.path, object_contents)?;
 
-    // link
-    // TODO: Compile and link the runtime.
-    Command::new("cc")
+    let runtime_dir = tempfile::tempdir()?;
+    let runtime_source = runtime_dir.path().join("abra_runtime.c");
+    fs::write(
+        &runtime_source,
+        include_str!("../../abra_runtime/abra_runtime.c"),
+    )?;
+    fs::write(
+        runtime_dir.path().join("abra_runtime.h"),
+        include_str!("../../abra_runtime/abra_runtime.h"),
+    )?;
+    let output = Command::new("cc")
         .arg(&object.path)
+        .arg(&runtime_source)
+        .arg("-std=c11")
         .arg("-o")
         .arg(output_path)
-        .status()
-        .unwrap();
+        .output()?;
+    if !output.status.success() {
+        return Err(std::io::Error::other(format!(
+            "native linker failed ({}): {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim(),
+        )));
+    }
+    Ok(())
 }
 
 impl LoweringContext {
@@ -146,11 +189,11 @@ impl LoweringContext {
         {
             let mut sig = self.module.make_signature();
             for param in &func.params {
-                sig.params.push(AbiParam::new(Self::lower_type(&param.ty)));
+                sig.params.push(AbiParam::new(self.lower_type(&param.ty)));
             }
             match &func.ret_ty {
                 Monotype::Void => {}
-                ty => sig.returns.push(AbiParam::new(Self::lower_type(ty))),
+                ty => sig.returns.push(AbiParam::new(self.lower_type(ty))),
             }
             function_signatures.push(sig);
             let func_id = self
@@ -184,10 +227,11 @@ impl LoweringContext {
         *self.function_declarations.last().unwrap()
     }
 
-    fn lower_type(ty: &Monotype) -> ir::Type {
+    fn lower_type(&self, ty: &Monotype) -> ir::Type {
         match ty {
             Monotype::Int => types::I64,
             Monotype::Bool => types::I8,
+            Monotype::String => self.module.target_config().pointer_type(),
             _ => unimplemented!("native type: {ty:?}"),
         }
     }
@@ -224,6 +268,27 @@ impl LoweringContext {
         match &expr.kind {
             ExprKind::Int(n) => Some(func.builder.ins().iconst(types::I64, *n)),
             ExprKind::Bool(b) => Some(func.builder.ins().iconst(types::I8, i64::from(*b))),
+            ExprKind::String(s) => {
+                let id = if let Some(id) = self.string_literals.get(s) {
+                    *id
+                } else {
+                    let mut bytes = (s.len() as u64).to_ne_bytes().to_vec();
+                    bytes.extend_from_slice(s.as_bytes());
+                    let mut data = DataDescription::new();
+                    data.define(bytes.into_boxed_slice());
+                    data.set_align(8);
+                    let id = self.module.declare_anonymous_data(false, false).unwrap();
+                    self.module.define_data(id, &data).unwrap();
+                    self.string_literals.insert(s.clone(), id);
+                    id
+                };
+                let global = func.data_ref(id, &self.module);
+                Some(
+                    func.builder
+                        .ins()
+                        .symbol_value(self.module.target_config().pointer_type(), global),
+                )
+            }
             ExprKind::IfElse(cond, tbranch, ebranch) => {
                 let cond = self.lower_expr(cond, func).unwrap();
                 let then_block = func.builder.create_block();
@@ -269,6 +334,12 @@ impl LoweringContext {
                 self.lower_stmt(stmts.last().unwrap(), func)
             }
             ExprKind::Intrinsic(op, args) => match op {
+                IntrinsicOperation::PrintString2 => {
+                    let arg = self.lower_expr(&args[0], func).unwrap();
+                    let print_ref = func.function_ref(self.print_string2_id, &mut self.module);
+                    func.builder.ins().call(print_ref, &[arg]);
+                    None
+                }
                 IntrinsicOperation::Exit => {
                     let arg = self.lower_expr(&args[0], func).unwrap();
                     let converted_arg = func.builder.ins().ireduce(types::I32, arg);
@@ -286,7 +357,6 @@ impl LoweringContext {
                     _ => unimplemented!("{:#?}", op),
                 }
             }
-            // TODO: String contents aren't needed
             ExprKind::Variable(_) => {
                 let node = self.mir_context.resolution_map[&expr.id].clone();
                 let variable = func.variables[&node];

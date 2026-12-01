@@ -192,11 +192,10 @@ fn recurse(done: bool) -> int {
     expect_exit_code(src, 7);
 }
 
-#[ignore]
 #[test]
 fn hello_world() {
     let src = r#"
-println('hello world')
+println2('hello world')
 "#;
-    expect_output(src, "hello world");
+    expect_output(src, "hello world\n");
 }
