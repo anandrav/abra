@@ -6,7 +6,6 @@ use std::alloc::{Layout, alloc};
 use std::io::{self, Write};
 use std::{mem, ptr, slice};
 
-/// Native string header, immediately followed by its UTF-8 bytes.
 #[repr(C)]
 pub struct AbraString {
     len: u64,
