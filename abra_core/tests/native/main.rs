@@ -80,6 +80,50 @@ fn square(x: T Num) -> T { x * x }
 }
 
 #[test]
+fn compound_assignment() {
+    let src = r#"
+update(10, 3)
+update(7.5, 2.5)
+var value = -17
+value %= 5
+println(value)
+value += value
+println(value)
+
+fn update(start: T Num ToString, step: T) {
+    var value = start
+    value += step
+    println(value)
+    value -= step
+    println(value)
+    value *= step
+    println(value)
+    value /= step
+    println(value)
+}
+"#;
+    expect_output(src, "13\n10\n30\n10\n10\n7.5\n18.75\n7.5\n3\n6\n");
+}
+
+#[test]
+fn compound_assignment_evaluation_order() {
+    let src = r#"
+var value = 2
+value += { print('a'); value = 100; 3 }
+println(value)
+value *= { print('b'); value = 100; 4 }
+println(value)
+value -= { print('c'); value = 100; 1 }
+println(value)
+value /= { print('d'); value = 100; 3 }
+println(value)
+value %= { print('e'); value = 100; 4 }
+println(value)
+"#;
+    expect_output(src, "a5\nb20\nc19\nd6\ne2\n");
+}
+
+#[test]
 fn boolean_operators() {
     let src = r#"
 println(false and false)

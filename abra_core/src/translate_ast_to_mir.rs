@@ -181,7 +181,44 @@ impl Translator {
                 self.translate_expr(lhs, st, mono).into(),
                 self.translate_expr(rhs, st, mono).into(),
             ),
-            StmtKind::Assign(_, _, _) => unimplemented!(),
+            StmtKind::Assign(lhs, op, rhs) => {
+                let declaration = match op {
+                    AssignOperator::PlusEq => self
+                        .statics
+                        .root_namespace
+                        .get_declaration("prelude.Num.add"),
+                    AssignOperator::MinusEq => self
+                        .statics
+                        .root_namespace
+                        .get_declaration("prelude.Num.subtract"),
+                    AssignOperator::StarEq => self
+                        .statics
+                        .root_namespace
+                        .get_declaration("prelude.Num.multiply"),
+                    AssignOperator::SlashEq => self
+                        .statics
+                        .root_namespace
+                        .get_declaration("prelude.Num.divide"),
+                    AssignOperator::ModEq => Declaration::Intrinsic(IntrinsicOperation::Modulo),
+                    AssignOperator::Equal => unreachable!(),
+                };
+                let ty = self.get_ty(mono, lhs.node()).unwrap();
+                let kind = self.translate_func_call(
+                    &declaration,
+                    vec![
+                        self.translate_expr(lhs, st, mono),
+                        self.translate_expr(rhs, st, mono),
+                    ],
+                    Type::Function(vec![ty.clone(), ty.clone()], ty.into()),
+                    st,
+                );
+                let value = mir::Expr {
+                    kind,
+                    span: stmt.loc.clone(),
+                    id: NodeId::new(),
+                };
+                mir::StmtKind::Assign(self.translate_expr(lhs, st, mono).into(), value.into())
+            }
             StmtKind::Expr(expr) => mir::StmtKind::Expr(self.translate_expr(expr, st, mono).into()),
             StmtKind::Continue => mir::StmtKind::Continue,
             StmtKind::Break => mir::StmtKind::Break,
