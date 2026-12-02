@@ -31,6 +31,11 @@ struct IntrinsicFuncs {
     concat_strings: FuncId,
     string_from_int: FuncId,
     string_from_float: FuncId,
+    divide_int: FuncId,
+    divide_float: FuncId,
+    power_int: FuncId,
+    power_float: FuncId,
+    modulo: FuncId,
 }
 
 // Used when lowering a single function
@@ -114,12 +119,37 @@ fn declare_intrinsic_funcs(module: &mut ObjectModule) -> IntrinsicFuncs {
             .unwrap()
     };
 
+    let mut int_sig = module.make_signature();
+    int_sig.params.push(AbiParam::new(types::I64));
+    int_sig.params.push(AbiParam::new(types::I64));
+    int_sig.returns.push(AbiParam::new(types::I64));
+
+    let mut float_sig = module.make_signature();
+    float_sig.params.push(AbiParam::new(types::F64));
+    float_sig.params.push(AbiParam::new(types::F64));
+    float_sig.returns.push(AbiParam::new(types::F64));
+
     IntrinsicFuncs {
         exit,
         print_string,
         concat_strings,
         string_from_int,
         string_from_float,
+        divide_int: module
+            .declare_function("divide_int", Linkage::Import, &int_sig)
+            .unwrap(),
+        divide_float: module
+            .declare_function("divide_float", Linkage::Import, &float_sig)
+            .unwrap(),
+        power_int: module
+            .declare_function("power_int", Linkage::Import, &int_sig)
+            .unwrap(),
+        power_float: module
+            .declare_function("power_float", Linkage::Import, &float_sig)
+            .unwrap(),
+        modulo: module
+            .declare_function("modulo", Linkage::Import, &int_sig)
+            .unwrap(),
     }
 }
 
@@ -398,25 +428,49 @@ impl LoweringContext {
                 self.lower_stmt(stmts.last().unwrap(), func)
             }
             ExprKind::Intrinsic(op, args) => match op {
-                IntrinsicOperation::AddInt => {
+                IntrinsicOperation::AddInt
+                | IntrinsicOperation::SubtractInt
+                | IntrinsicOperation::MultiplyInt => {
                     let left = self.lower_expr(&args[0], func).unwrap();
                     let right = self.lower_expr(&args[1], func).unwrap();
-                    Some(func.builder.ins().iadd(left, right))
+                    Some(match op {
+                        IntrinsicOperation::AddInt => func.builder.ins().iadd(left, right),
+                        IntrinsicOperation::SubtractInt => func.builder.ins().isub(left, right),
+                        IntrinsicOperation::MultiplyInt => func.builder.ins().imul(left, right),
+                        _ => unreachable!(),
+                    })
                 }
-                IntrinsicOperation::AddFloat => {
+                IntrinsicOperation::AddFloat
+                | IntrinsicOperation::SubtractFloat
+                | IntrinsicOperation::MultiplyFloat => {
                     let left = self.lower_expr(&args[0], func).unwrap();
                     let right = self.lower_expr(&args[1], func).unwrap();
-                    Some(func.builder.ins().fadd(left, right))
+                    Some(match op {
+                        IntrinsicOperation::AddFloat => func.builder.ins().fadd(left, right),
+                        IntrinsicOperation::SubtractFloat => func.builder.ins().fsub(left, right),
+                        IntrinsicOperation::MultiplyFloat => func.builder.ins().fmul(left, right),
+                        _ => unreachable!(),
+                    })
                 }
                 IntrinsicOperation::ConcatStrings
                 | IntrinsicOperation::StringFromInt
-                | IntrinsicOperation::StringFromFloat => {
+                | IntrinsicOperation::StringFromFloat
+                | IntrinsicOperation::DivideInt
+                | IntrinsicOperation::DivideFloat
+                | IntrinsicOperation::PowerInt
+                | IntrinsicOperation::PowerFloat
+                | IntrinsicOperation::Modulo => {
                     let id = match op {
                         IntrinsicOperation::ConcatStrings => self.intrinsic_funcs.concat_strings,
                         IntrinsicOperation::StringFromInt => self.intrinsic_funcs.string_from_int,
                         IntrinsicOperation::StringFromFloat => {
                             self.intrinsic_funcs.string_from_float
                         }
+                        IntrinsicOperation::DivideInt => self.intrinsic_funcs.divide_int,
+                        IntrinsicOperation::DivideFloat => self.intrinsic_funcs.divide_float,
+                        IntrinsicOperation::PowerInt => self.intrinsic_funcs.power_int,
+                        IntrinsicOperation::PowerFloat => self.intrinsic_funcs.power_float,
+                        IntrinsicOperation::Modulo => self.intrinsic_funcs.modulo,
                         _ => unreachable!(),
                     };
                     let args: Vec<_> = args

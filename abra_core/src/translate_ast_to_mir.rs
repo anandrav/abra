@@ -2,6 +2,7 @@ use crate::ast::{
     AssignOperator, AstNode, BinaryOperator, Expr, ExprKind, FileAst, FuncDef, ItemKind, NodeId,
     Pat, PatKind, Stmt, StmtKind,
 };
+use crate::intrinsic::IntrinsicOperation;
 use crate::mir;
 use crate::mir::MirContext;
 use crate::statics::typecheck::{Monotype, SolvedType};
@@ -234,9 +235,18 @@ impl Translator {
                     .collect(),
             ),
             ExprKind::BinOp(left, op, right) => match op {
-                BinaryOperator::Add | BinaryOperator::Format => {
+                BinaryOperator::Add
+                | BinaryOperator::Subtract
+                | BinaryOperator::Multiply
+                | BinaryOperator::Divide
+                | BinaryOperator::Pow
+                | BinaryOperator::Format => {
                     let function_name = match op {
                         BinaryOperator::Add => "prelude.Num.add",
+                        BinaryOperator::Subtract => "prelude.Num.subtract",
+                        BinaryOperator::Multiply => "prelude.Num.multiply",
+                        BinaryOperator::Divide => "prelude.Num.divide",
+                        BinaryOperator::Pow => "prelude.Num.power",
                         BinaryOperator::Format => "prelude.format_append",
                         _ => unreachable!(),
                     };
@@ -258,6 +268,13 @@ impl Translator {
                         st,
                     )
                 }
+                BinaryOperator::Mod => mir::ExprKind::Intrinsic(
+                    IntrinsicOperation::Modulo,
+                    vec![
+                        self.translate_expr(left, st, mono),
+                        self.translate_expr(right, st, mono),
+                    ],
+                ),
                 _ => unimplemented!("{op:?}"),
             },
             ExprKind::Unop(op, right) => {

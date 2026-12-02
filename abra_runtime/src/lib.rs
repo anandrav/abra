@@ -89,3 +89,41 @@ pub extern "C" fn string_from_float(value: f64) -> *mut AbraString {
     write!(&mut buffer, "{value}").unwrap();
     string_from_bytes(&buffer.get_ref()[..buffer.position() as usize])
 }
+
+// TODO: these are not gonna get inlined, they have function call overhead...
+
+/// Divides integers, truncating toward zero.
+#[unsafe(no_mangle)]
+pub extern "C" fn divide_int(left: i64, right: i64) -> i64 {
+    left.checked_div(right)
+        .unwrap_or_else(|| fail("Integer division by zero or overflow"))
+}
+
+/// Divides floats, rejecting a zero divisor.
+#[unsafe(no_mangle)]
+pub extern "C" fn divide_float(left: f64, right: f64) -> f64 {
+    if right == 0.0 {
+        fail("Float division by zero");
+    }
+    left / right
+}
+
+/// Raises an integer to a power using the VM's 32-bit unsigned exponent.
+#[unsafe(no_mangle)]
+pub extern "C" fn power_int(base: i64, exponent: i64) -> i64 {
+    base.checked_pow(exponent as u32)
+        .unwrap_or_else(|| fail("Integer exponentiation overflow"))
+}
+
+/// Raises a float to a floating-point power.
+#[unsafe(no_mangle)]
+pub extern "C" fn power_float(base: f64, exponent: f64) -> f64 {
+    base.powf(exponent)
+}
+
+/// Returns the nonnegative remainder of integer division.
+#[unsafe(no_mangle)]
+pub extern "C" fn modulo(left: i64, right: i64) -> i64 {
+    left.checked_rem_euclid(right)
+        .unwrap_or_else(|| fail("Integer modulo by zero or overflow"))
+}

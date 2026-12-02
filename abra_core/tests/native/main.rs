@@ -36,6 +36,50 @@ exit(2 + 2)
 }
 
 #[test]
+fn integer_arithmetic() {
+    let src = r#"
+let a = 17
+let b = 5
+println(a - b)
+println(a * b)
+println(a / b)
+println(-a / b)
+println(a % b)
+println((-a) % b)
+println(a % -b)
+println((-a) % (-b))
+println(2 ^ 10)
+println(0 ^ 0)
+println((-2) ^ 3)
+println(square(9))
+println(subtract_int(20, 3) * multiply_int(2, 3))
+
+fn square(x: T Num) -> T { x * x }
+"#;
+    expect_output(src, "12\n85\n3\n-3\n2\n3\n2\n3\n1024\n1\n-8\n81\n102\n");
+}
+
+#[test]
+fn float_arithmetic() {
+    let src = r#"
+let a = 7.5
+let b = 2.5
+println(a - b)
+println(a * b)
+println(a / b)
+println(-a / b)
+println(9.0 ^ 0.5)
+println(2.0 ^ -3.0)
+println((-2.0) ^ 3.0)
+println(square(2.5))
+println(subtract_float(3.5, 1.0) * multiply_float(2.0, 3.0))
+
+fn square(x: T Num) -> T { x * x }
+"#;
+    expect_output(src, "5\n18.75\n3\n-3\n3\n0.125\n-8\n6.25\n15\n");
+}
+
+#[test]
 fn let_statement() {
     let src = r#"
 let x = 2;
