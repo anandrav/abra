@@ -649,7 +649,7 @@ impl Translator {
                         SolvedType::Float => {
                             self.emit(st, Instr::AddFloat(Reg::Top, Reg::Top, Reg::Top))
                         }
-                        _ => unreachable!(),
+                        _ => helper(mono, "prelude.Num.add"),
                     },
                     BinaryOperator::Subtract => match arg1_ty {
                         SolvedType::Int => {

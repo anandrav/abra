@@ -1,4 +1,4 @@
-use crate::ast::{AstNode, BinaryOperator};
+use crate::ast::AstNode;
 use crate::intrinsic::IntrinsicOperation;
 use crate::mir;
 use crate::mir::{Expr, ExprKind, Function, MirContext, PatKind, Stmt, StmtKind};
@@ -392,6 +392,16 @@ impl LoweringContext {
                 self.lower_stmt(stmts.last().unwrap(), func)
             }
             ExprKind::Intrinsic(op, args) => match op {
+                IntrinsicOperation::AddInt => {
+                    let left = self.lower_expr(&args[0], func).unwrap();
+                    let right = self.lower_expr(&args[1], func).unwrap();
+                    Some(func.builder.ins().iadd(left, right))
+                }
+                IntrinsicOperation::AddFloat => {
+                    let left = self.lower_expr(&args[0], func).unwrap();
+                    let right = self.lower_expr(&args[1], func).unwrap();
+                    Some(func.builder.ins().fadd(left, right))
+                }
                 IntrinsicOperation::ConcatStrings
                 | IntrinsicOperation::StringFromInt
                 | IntrinsicOperation::StringFromFloat => {
@@ -427,20 +437,6 @@ impl LoweringContext {
                 }
                 _ => unimplemented!("{:#?}", expr.kind),
             },
-            ExprKind::BinOp(left, op, right) => {
-                let left = self.lower_expr(left, func).unwrap();
-                let right = self.lower_expr(right, func).unwrap();
-                match op {
-                    BinaryOperator::Add => {
-                        if func.builder.func.dfg.value_type(left) == types::F64 {
-                            Some(func.builder.ins().fadd(left, right))
-                        } else {
-                            Some(func.builder.ins().iadd(left, right))
-                        }
-                    }
-                    _ => unimplemented!("{:#?}", op),
-                }
-            }
             ExprKind::Unop(op, value) => {
                 let value = self.lower_expr(value, func).unwrap();
                 match op {

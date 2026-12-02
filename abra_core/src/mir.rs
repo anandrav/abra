@@ -1,7 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
-use crate::ast::{AstNode, BinaryOperator, Location, NodeId};
+use crate::ast::{AstNode, Location, NodeId};
 use crate::intrinsic::IntrinsicOperation;
 use crate::parse::PrefixOp;
 use crate::statics::typecheck::Monotype;
@@ -57,7 +57,6 @@ pub(crate) enum ExprKind {
     // AnonymousFunction
     IfElse(Box<Expr>, Box<Stmt>, Option<Box<Stmt>>),
     // Match(Box<Expr>, Vec<Box<MatchArm>>), // replace this with a switch?
-    BinOp(Box<Expr>, BinaryOperator, Box<Expr>),
     Unop(PrefixOp, Box<Expr>),
     FuncCall(u32 /*function id */, Vec<Expr>),
     Intrinsic(IntrinsicOperation, Vec<Expr>),

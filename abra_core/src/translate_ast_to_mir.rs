@@ -234,31 +234,31 @@ impl Translator {
                     .collect(),
             ),
             ExprKind::BinOp(left, op, right) => match op {
-                BinaryOperator::Format => {
+                BinaryOperator::Add | BinaryOperator::Format => {
+                    let function_name = match op {
+                        BinaryOperator::Add => "prelude.Num.add",
+                        BinaryOperator::Format => "prelude.format_append",
+                        _ => unreachable!(),
+                    };
+                    let declaration = self.statics.root_namespace.get_declaration(function_name);
                     let signature = Type::Function(
                         vec![
                             self.get_ty(mono, left.node()).unwrap(),
                             self.get_ty(mono, right.node()).unwrap(),
                         ],
-                        Type::String.into(),
+                        self.get_ty(mono, expr.node()).unwrap().into(),
                     );
-                    let function = self.statics.get_free_function_decl("prelude.format_append");
-                    let func_id = self.function_id(&function, signature, st);
-                    mir::ExprKind::FuncCall(
-                        func_id,
+                    self.translate_func_call(
+                        &declaration,
                         vec![
                             self.translate_expr(left, st, mono),
                             self.translate_expr(right, st, mono),
                         ],
+                        signature,
+                        st,
                     )
                 }
-                // TODO: shouldn't we just lower + operator for instance to IntAdd and FloatAdd
-                // instead of shoving that work onto a later stage?
-                _ => {
-                    let left = self.translate_expr(left, st, mono);
-                    let right = self.translate_expr(right, st, mono);
-                    mir::ExprKind::BinOp(left.into(), *op, right.into())
-                }
+                _ => unimplemented!("{op:?}"),
             },
             ExprKind::Unop(op, right) => {
                 mir::ExprKind::Unop(op.clone(), self.translate_expr(right, st, mono).into())
@@ -292,7 +292,8 @@ impl Translator {
                 for arg in self.statics.reordered_args(&expr.id, args) {
                     translated_args.push(self.translate_expr(&arg, st, mono));
                 }
-                self.translate_func_call(decl, translated_args, func_node, mono, st)
+                let signature = self.get_ty(mono, func_node).unwrap();
+                self.translate_func_call(decl, translated_args, signature, st)
             }
             ExprKind::Tuple(_elems) => unimplemented!(),
             ExprKind::MemberAccess(_, _) => unimplemented!(),
@@ -314,14 +315,12 @@ impl Translator {
         &self,
         decl: &Declaration,
         args: Vec<mir::Expr>,
-        func_node: AstNode,
-        mono: &MonomorphEnv,
+        signature: Type,
         st: &mut TranslatorState,
     ) -> mir::ExprKind {
         match decl {
             Declaration::FreeFunction(FuncResolutionKind::Ordinary(f))
             | Declaration::MemberFunction(f) => {
-                let signature = self.get_ty(mono, func_node).unwrap();
                 let id = self.function_id(f, signature, st);
                 mir::ExprKind::FuncCall(id, args)
             }
@@ -329,7 +328,7 @@ impl Translator {
                 iface,
                 method_index,
             } => {
-                let signature = self.get_ty(mono, func_node).unwrap();
+                // TODO: this was always hairy and it still is lol
                 let method_signature = self
                     .statics
                     .solution_of_node(iface.methods[*method_index].name.node())
