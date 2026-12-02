@@ -195,7 +195,7 @@ fn recurse(done: bool) -> int {
 #[test]
 fn hello_world() {
     let src = r#"
-println2('hello world')
+println('hello world')
 "#;
     expect_output(src, "hello world\n");
 }

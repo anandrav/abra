@@ -2806,14 +2806,11 @@ fn generate_constraints_expr(
 
                 let func_ty = TypeVar::from_node(ctx, func.node().clone());
 
-                let args = match ctx.function_call_arg_order.get(&expr.id) {
-                    None => &args.iter().cloned().map(|a| a.val).collect::<Vec<_>>(),
-                    Some(args) => &args.clone(),
-                };
+                let args = ctx.reordered_args(&expr.id, args);
                 generate_constraints_expr_funcap_helper(
                     ctx,
                     polyvar_scope,
-                    args,
+                    &args,
                     func_ty,
                     func.node(),
                     expr.node(),
@@ -2841,11 +2838,7 @@ fn generate_constraints_expr(
                                 actual_args.push(reciever_expr);
                             }
 
-                            let args = match ctx.function_call_arg_order.get(&expr.id) {
-                                None => args.iter().cloned().map(|a| a.val).collect::<Vec<_>>(),
-                                Some(args) => args.clone(),
-                            };
-                            actual_args.extend(args);
+                            actual_args.extend(ctx.reordered_args(&expr.id, args));
                             generate_constraints_expr_funcap_helper(
                                 ctx,
                                 polyvar_scope,
@@ -3555,14 +3548,11 @@ fn enum_ctor_helper(
     constrain(ctx, &func_ty, &func_node_ty);
 
     calculate_func_call_order(ctx, func_node.clone(), args, funcap_node.clone());
-    let args = match ctx.function_call_arg_order.get(&funcap_node.id()) {
-        None => &args.iter().cloned().map(|a| a.val).collect::<Vec<_>>(),
-        Some(args) => &args.clone(),
-    };
+    let args = ctx.reordered_args(&funcap_node.id(), args);
     generate_constraints_expr_funcap_helper(
         ctx,
         polyvar_scope,
-        args,
+        &args,
         func_ty,
         func_node,
         funcap_node,

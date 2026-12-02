@@ -1,11 +1,11 @@
 use crate::ast::{
-    AssignOperator, AstNode, Expr, ExprKind, FileAst, FuncDef, ItemKind, NodeId, Pat, PatKind,
-    Stmt, StmtKind,
+    AssignOperator, AstNode, BinaryOperator, Expr, ExprKind, FileAst, FuncDef, ItemKind, NodeId,
+    Pat, PatKind, Stmt, StmtKind,
 };
 use crate::mir;
 use crate::mir::MirContext;
 use crate::statics::typecheck::{Monotype, SolvedType};
-use crate::statics::{Declaration, FuncResolutionKind, StaticsContext, Type};
+use crate::statics::{Declaration, FuncResolutionKind, PolytypeDeclaration, StaticsContext, Type};
 use crate::translate_helpers::*;
 use std::mem::take;
 use std::rc::Rc;
@@ -205,10 +205,14 @@ impl Translator {
 
         let kind = match &*expr.kind {
             ExprKind::Variable(s) => {
-                self.forward_name_resolution(expr.id, id, st);
-                mir::ExprKind::Variable(s.clone())
+                if self.get_ty(mono, expr.node()) == Some(Type::Void) {
+                    mir::ExprKind::Nil
+                } else {
+                    self.forward_name_resolution(expr.id, id, st);
+                    mir::ExprKind::Variable(s.clone())
+                }
             }
-            ExprKind::Nil => unimplemented!(),
+            ExprKind::Nil => mir::ExprKind::Nil,
             ExprKind::Int(n) => mir::ExprKind::Int(*n),
             ExprKind::Float(f) => mir::ExprKind::Float(f.clone()),
             ExprKind::Bool(b) => mir::ExprKind::Bool(*b),
@@ -229,31 +233,67 @@ impl Translator {
                     .map(|s| self.translate_stmt(s, st, mono))
                     .collect(),
             ),
-            ExprKind::BinOp(left, op, right) => {
-                let left = self.translate_expr(left, st, mono);
-                let right = self.translate_expr(right, st, mono);
-                mir::ExprKind::BinOp(left.into(), *op, right.into())
-            }
-            ExprKind::Unop(_, _) => unimplemented!(),
-            ExprKind::FuncCall(func, args) => match &*func.kind {
-                ExprKind::Variable(_) => {
-                    let decl = &self.statics.resolution_map[&func.id];
-                    let args: Vec<mir::Expr> = if let Some(reordered_args) =
-                        self.statics.function_call_arg_order.get(&expr.id).cloned()
-                    {
-                        reordered_args
-                            .iter()
-                            .map(|e| self.translate_expr(e, st, mono))
-                            .collect()
-                    } else {
-                        args.iter()
-                            .map(|e| self.translate_expr(&e.val, st, mono))
-                            .collect()
-                    };
-                    self.translate_func_call(decl, args, func.node(), mono, st)
+            ExprKind::BinOp(left, op, right) => match op {
+                BinaryOperator::Format => {
+                    let signature = Type::Function(
+                        vec![
+                            self.get_ty(mono, left.node()).unwrap(),
+                            self.get_ty(mono, right.node()).unwrap(),
+                        ],
+                        Type::String.into(),
+                    );
+                    let function = self.statics.get_free_function_decl("prelude.format_append");
+                    let func_id = self.function_id(&function, signature, st);
+                    mir::ExprKind::FuncCall(
+                        func_id,
+                        vec![
+                            self.translate_expr(left, st, mono),
+                            self.translate_expr(right, st, mono),
+                        ],
+                    )
                 }
-                _ => unimplemented!("{:#?}", func.kind),
+                // TODO: shouldn't we just lower + operator for instance to IntAdd and FloatAdd
+                // instead of shoving that work onto a later stage?
+                _ => {
+                    let left = self.translate_expr(left, st, mono);
+                    let right = self.translate_expr(right, st, mono);
+                    mir::ExprKind::BinOp(left.into(), *op, right.into())
+                }
             },
+            ExprKind::Unop(op, right) => {
+                mir::ExprKind::Unop(op.clone(), self.translate_expr(right, st, mono).into())
+            }
+            ExprKind::FuncCall(func, args) => {
+                let (decl, func_node, receiver) = match &*func.kind {
+                    ExprKind::Variable(_) => {
+                        (&self.statics.resolution_map[&func.id], func.node(), None)
+                    }
+                    ExprKind::MemberAccess(receiver, name) => {
+                        let receiver = if self.get_ty(mono, receiver.node()).is_some() {
+                            Some(receiver)
+                        } else {
+                            None
+                        };
+                        (
+                            &self.statics.resolution_map[&name.id],
+                            name.node(),
+                            receiver,
+                        )
+                    }
+                    ExprKind::MemberAccessLeadingDot(name) => {
+                        (&self.statics.resolution_map[&name.id], name.node(), None)
+                    }
+                    _ => unimplemented!("{:#?}", func.kind),
+                };
+                let mut translated_args = Vec::new();
+                if let Some(receiver) = receiver {
+                    translated_args.push(self.translate_expr(receiver, st, mono));
+                }
+                for arg in self.statics.reordered_args(&expr.id, args) {
+                    translated_args.push(self.translate_expr(&arg, st, mono));
+                }
+                self.translate_func_call(decl, translated_args, func_node, mono, st)
+            }
             ExprKind::Tuple(_elems) => unimplemented!(),
             ExprKind::MemberAccess(_, _) => unimplemented!(),
             ExprKind::MemberAccessLeadingDot(_) => unimplemented!(),
@@ -279,10 +319,32 @@ impl Translator {
         st: &mut TranslatorState,
     ) -> mir::ExprKind {
         match decl {
-            Declaration::FreeFunction(FuncResolutionKind::Ordinary(f)) => {
-                let f_fully_qualified_name = &self.statics.fully_qualified_names[&f.name.id];
-                let id =
-                    self.translate_func_call_helper(f, f_fully_qualified_name, func_node, mono, st);
+            Declaration::FreeFunction(FuncResolutionKind::Ordinary(f))
+            | Declaration::MemberFunction(f) => {
+                let signature = self.get_ty(mono, func_node).unwrap();
+                let id = self.function_id(f, signature, st);
+                mir::ExprKind::FuncCall(id, args)
+            }
+            Declaration::InterfaceMethod {
+                iface,
+                method_index,
+            } => {
+                let signature = self.get_ty(mono, func_node).unwrap();
+                let method_signature = self
+                    .statics
+                    .solution_of_node(iface.methods[*method_index].name.node())
+                    .unwrap();
+                let interface_types = MonomorphEnv::empty();
+                interface_types.update(&method_signature, &signature);
+                let impl_ty = interface_types
+                    .lookup(&PolytypeDeclaration::InterfaceSelf(iface.clone()))
+                    .unwrap();
+                let implementation = self
+                    .statics
+                    .get_iface_impl_for_type(&impl_ty.key(), iface)
+                    .unwrap();
+                let method = &implementation.methods[*method_index];
+                let id = self.function_id(method, signature, st);
                 mir::ExprKind::FuncCall(id, args)
             }
             Declaration::Intrinsic(op) => mir::ExprKind::Intrinsic(*op, args),
@@ -290,19 +352,12 @@ impl Translator {
         }
     }
 
-    fn translate_func_call_helper(
-        &self,
-        f: &Rc<FuncDef>,
-        _f_fully_qualified_name: &str,
-        func_node: AstNode,
-        mono: &MonomorphEnv,
-        st: &mut TranslatorState,
-    ) -> u32 {
+    fn function_id(&self, f: &Rc<FuncDef>, signature: Type, st: &mut TranslatorState) -> u32 {
         let func_ty = self.statics.solution_of_node(f.name.node()).unwrap();
         let overload_ty = if !func_ty.is_overloaded() {
             None
         } else {
-            Some(self.get_ty(mono, func_node).unwrap())
+            Some(signature)
         };
 
         let desc = FuncDesc {

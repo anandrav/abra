@@ -46,6 +46,7 @@ pub(crate) struct Expr {
 
 #[derive(Debug)]
 pub(crate) enum ExprKind {
+    Nil,
     Variable(String),
     Int(i64),
     Float(String),

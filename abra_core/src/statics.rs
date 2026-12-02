@@ -3,9 +3,9 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 use crate::ast::{
-    AstNode, EnumDef, EnumVariant, Expr, FileAst, FileDatabase, FileId, FuncDecl, FuncDef,
-    Identifier, InterfaceDef, InterfaceImpl, InterfaceOutputType, Location, NodeId, Polytype,
-    StructDef, Type as AstType,
+    AstNode, EnumDef, EnumVariant, Expr, FileAst, FileDatabase, FileId, FuncCallArg, FuncDecl,
+    FuncDef, Identifier, InterfaceDef, InterfaceImpl, InterfaceOutputType, Location, NodeId,
+    Polytype, StructDef, Type as AstType,
 };
 use crate::intrinsic::{BuiltinType, IntrinsicOperation};
 use crate::{ErrorSummary, FileProvider};
@@ -155,6 +155,13 @@ impl StaticsContext {
         match self.unifvars.get(&prov) {
             Some(unifvar) => unifvar.solution(),
             None => None,
+        }
+    }
+
+    pub(crate) fn reordered_args(&self, expr_id: &NodeId, args: &[FuncCallArg]) -> Vec<Rc<Expr>> {
+        match self.function_call_arg_order.get(expr_id) {
+            Some(args) => args.clone(),
+            None => args.iter().map(|arg| arg.val.clone()).collect(),
         }
     }
 

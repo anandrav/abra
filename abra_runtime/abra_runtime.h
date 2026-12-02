@@ -9,5 +9,8 @@ typedef struct {
 } AbraString;
 
 void print_string(const AbraString*);
+AbraString* concat_strings(const AbraString*, const AbraString*);
+AbraString* string_from_int(int64_t);
+AbraString* string_from_float(double);
 
 #endif

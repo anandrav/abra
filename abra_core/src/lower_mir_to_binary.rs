@@ -2,6 +2,7 @@ use crate::ast::{AstNode, BinaryOperator};
 use crate::intrinsic::IntrinsicOperation;
 use crate::mir;
 use crate::mir::{Expr, ExprKind, Function, MirContext, PatKind, Stmt, StmtKind};
+use crate::parse::PrefixOp;
 use crate::statics::typecheck::Monotype;
 use cranelift::codegen::ir;
 use cranelift::prelude::*;
@@ -19,10 +20,17 @@ pub struct LoweringContext {
 
     module: ObjectModule,
 
-    exit_id: FuncId,
-    print_string_id: FuncId,
+    intrinsic_funcs: IntrinsicFuncs,
     function_declarations: Vec<FuncId>,
     string_literals: HashMap<String, DataId>,
+}
+
+struct IntrinsicFuncs {
+    exit: FuncId,
+    print_string: FuncId,
+    concat_strings: FuncId,
+    string_from_int: FuncId,
+    string_from_float: FuncId,
 }
 
 // Used when lowering a single function
@@ -59,6 +67,62 @@ impl<'a> FunctionContext<'a> {
     }
 }
 
+fn declare_intrinsic_funcs(module: &mut ObjectModule) -> IntrinsicFuncs {
+    let pointer = module.target_config().pointer_type();
+    let exit = {
+        let mut sig = module.make_signature();
+        sig.params.push(AbiParam::new(types::I32));
+
+        module
+            .declare_function("exit", Linkage::Import, &sig)
+            .unwrap()
+    };
+
+    let print_string = {
+        let mut sig = module.make_signature();
+        sig.params.push(AbiParam::new(pointer));
+        module
+            .declare_function("print_string", Linkage::Import, &sig)
+            .unwrap()
+    };
+
+    let concat_strings = {
+        let mut sig = module.make_signature();
+        sig.params.push(AbiParam::new(pointer));
+        sig.params.push(AbiParam::new(pointer));
+        sig.returns.push(AbiParam::new(pointer));
+        module
+            .declare_function("concat_strings", Linkage::Import, &sig)
+            .unwrap()
+    };
+
+    let string_from_int = {
+        let mut sig = module.make_signature();
+        sig.params.push(AbiParam::new(types::I64));
+        sig.returns.push(AbiParam::new(pointer));
+        module
+            .declare_function("string_from_int", Linkage::Import, &sig)
+            .unwrap()
+    };
+
+    let string_from_float = {
+        let mut sig = module.make_signature();
+        sig.params.push(AbiParam::new(types::F64));
+        sig.returns.push(AbiParam::new(pointer));
+        module
+            .declare_function("string_from_float", Linkage::Import, &sig)
+            .unwrap()
+    };
+
+    IntrinsicFuncs {
+        exit,
+        print_string,
+        concat_strings,
+        string_from_int,
+        string_from_float,
+    }
+}
+
 pub(crate) fn lower(
     program: mir::Program,
     mir_context: MirContext,
@@ -88,29 +152,11 @@ pub(crate) fn lower(
         ObjectModule::new(builder)
     };
 
-    let exit_id = {
-        let mut sig = module.make_signature();
-        sig.params.push(AbiParam::new(types::I32));
-
-        module
-            .declare_function("exit", Linkage::Import, &sig)
-            .unwrap()
-    };
-
-    let print_string_id = {
-        let mut sig = module.make_signature();
-        sig.params
-            .push(AbiParam::new(module.target_config().pointer_type()));
-        module
-            .declare_function("print_string", Linkage::Import, &sig)
-            .unwrap()
-    };
-
+    let intrinsic_funcs = declare_intrinsic_funcs(&mut module);
     let mut ctx = LoweringContext {
         mir_context,
         module,
-        exit_id,
-        print_string_id,
+        intrinsic_funcs,
         function_declarations: vec![],
         string_literals: HashMap::default(),
     };
@@ -188,7 +234,11 @@ impl LoweringContext {
             .chain(std::iter::once(&mir_program.main))
         {
             let mut sig = self.module.make_signature();
-            for param in &func.params {
+            for param in func
+                .params
+                .iter()
+                .filter(|param| param.ty != Monotype::Void)
+            {
                 sig.params.push(AbiParam::new(self.lower_type(&param.ty)));
             }
             match &func.ret_ty {
@@ -230,6 +280,7 @@ impl LoweringContext {
     fn lower_type(&self, ty: &Monotype) -> ir::Type {
         match ty {
             Monotype::Int => types::I64,
+            Monotype::Float => types::F64,
             Monotype::Bool => types::I8,
             Monotype::String => self.module.target_config().pointer_type(),
             _ => unimplemented!("native type: {ty:?}"),
@@ -246,7 +297,12 @@ impl LoweringContext {
         builder.switch_to_block(block);
 
         let mut function_context = FunctionContext::new(builder);
-        for (index, param) in func.params.iter().enumerate() {
+        for (index, param) in func
+            .params
+            .iter()
+            .filter(|param| param.ty != Monotype::Void)
+            .enumerate()
+        {
             let value = function_context.builder.block_params(block)[index];
             self.bind_variable(&param.pat, value, &mut function_context);
         }
@@ -266,7 +322,9 @@ impl LoweringContext {
 
     fn lower_expr(&mut self, expr: &Expr, func: &mut FunctionContext) -> Option<Value> {
         match &expr.kind {
+            ExprKind::Nil => None,
             ExprKind::Int(n) => Some(func.builder.ins().iconst(types::I64, *n)),
+            ExprKind::Float(n) => Some(func.builder.ins().f64const(n.parse::<f64>().unwrap())),
             ExprKind::Bool(b) => Some(func.builder.ins().iconst(types::I8, i64::from(*b))),
             ExprKind::String(s) => {
                 let id = if let Some(id) = self.string_literals.get(s) {
@@ -334,16 +392,36 @@ impl LoweringContext {
                 self.lower_stmt(stmts.last().unwrap(), func)
             }
             ExprKind::Intrinsic(op, args) => match op {
+                IntrinsicOperation::ConcatStrings
+                | IntrinsicOperation::StringFromInt
+                | IntrinsicOperation::StringFromFloat => {
+                    let id = match op {
+                        IntrinsicOperation::ConcatStrings => self.intrinsic_funcs.concat_strings,
+                        IntrinsicOperation::StringFromInt => self.intrinsic_funcs.string_from_int,
+                        IntrinsicOperation::StringFromFloat => {
+                            self.intrinsic_funcs.string_from_float
+                        }
+                        _ => unreachable!(),
+                    };
+                    let args: Vec<_> = args
+                        .iter()
+                        .map(|arg| self.lower_expr(arg, func).unwrap())
+                        .collect();
+                    let callee = func.function_ref(id, &mut self.module);
+                    let call = func.builder.ins().call(callee, &args);
+                    Some(func.builder.inst_results(call)[0])
+                }
                 IntrinsicOperation::PrintString => {
                     let arg = self.lower_expr(&args[0], func).unwrap();
-                    let print_ref = func.function_ref(self.print_string_id, &mut self.module);
+                    let print_ref =
+                        func.function_ref(self.intrinsic_funcs.print_string, &mut self.module);
                     func.builder.ins().call(print_ref, &[arg]);
                     None
                 }
                 IntrinsicOperation::Exit => {
                     let arg = self.lower_expr(&args[0], func).unwrap();
                     let converted_arg = func.builder.ins().ireduce(types::I32, arg);
-                    let exit_ref = func.function_ref(self.exit_id, &mut self.module);
+                    let exit_ref = func.function_ref(self.intrinsic_funcs.exit, &mut self.module);
                     func.builder.ins().call(exit_ref, &[converted_arg]);
                     None
                 }
@@ -353,8 +431,27 @@ impl LoweringContext {
                 let left = self.lower_expr(left, func).unwrap();
                 let right = self.lower_expr(right, func).unwrap();
                 match op {
-                    BinaryOperator::Add => Some(func.builder.ins().iadd(left, right)),
+                    BinaryOperator::Add => {
+                        if func.builder.func.dfg.value_type(left) == types::F64 {
+                            Some(func.builder.ins().fadd(left, right))
+                        } else {
+                            Some(func.builder.ins().iadd(left, right))
+                        }
+                    }
                     _ => unimplemented!("{:#?}", op),
+                }
+            }
+            ExprKind::Unop(op, value) => {
+                let value = self.lower_expr(value, func).unwrap();
+                match op {
+                    PrefixOp::Minus => {
+                        if func.builder.func.dfg.value_type(value) == types::F64 {
+                            Some(func.builder.ins().fneg(value))
+                        } else {
+                            Some(func.builder.ins().ineg(value))
+                        }
+                    }
+                    PrefixOp::Not => Some(func.builder.ins().icmp_imm(IntCC::Equal, value, 0)),
                 }
             }
             ExprKind::Variable(_) => {
@@ -365,7 +462,7 @@ impl LoweringContext {
             ExprKind::FuncCall(func_id, args) => {
                 let args: Vec<_> = args
                     .iter()
-                    .map(|arg| self.lower_expr(arg, func).unwrap())
+                    .filter_map(|arg| self.lower_expr(arg, func))
                     .collect();
                 let callee = func.function_ref(
                     self.function_declarations[*func_id as usize],
@@ -395,8 +492,9 @@ impl LoweringContext {
         match &stmt.kind {
             StmtKind::Expr(e) => self.lower_expr(e, func),
             StmtKind::Let(pat, expr) => {
-                let value = self.lower_expr(expr, func).unwrap();
-                self.bind_variable(pat, value, func);
+                if let Some(value) = self.lower_expr(expr, func) {
+                    self.bind_variable(pat, value, func);
+                }
                 None
             }
             StmtKind::Assign(lhs, rhs) => match &lhs.kind {
