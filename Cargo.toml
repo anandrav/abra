@@ -4,6 +4,7 @@ members = [
     "abra_cli",
     "abra_core",
     "abra_lsp",
+    "abra_runtime",
     # Abra libraries with Rust implementations
     "modules/*/rust_project",
     # Abra libraries with C implementations

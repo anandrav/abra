@@ -199,22 +199,28 @@ pub(crate) fn lower(
     fs::write(&object.path, object_contents)?;
 
     let runtime_dir = tempfile::tempdir()?;
-    let runtime_source = runtime_dir.path().join("abra_runtime.c");
+    let runtime_source = runtime_dir.path().join("abra_runtime.rs");
+    // Cranelift supplies main; rustc links the runtime and its Rust dependencies.
     fs::write(
         &runtime_source,
-        include_str!("../../abra_runtime/abra_runtime.c"),
+        concat!(
+            "#![no_main]\n",
+            include_str!("../../abra_runtime/src/lib.rs")
+        ),
     )?;
-    fs::write(
-        runtime_dir.path().join("abra_runtime.h"),
-        include_str!("../../abra_runtime/abra_runtime.h"),
-    )?;
-    let output = Command::new("cc")
-        .arg(&object.path)
+    let output = Command::new("rustc")
+        .arg("--edition=2024")
+        .arg("-C")
+        .arg("panic=abort")
+        .arg("-C")
+        .arg(format!("link-arg={}", object.path.display()))
         .arg(&runtime_source)
-        .arg("-std=c11")
         .arg("-o")
         .arg(output_path)
-        .output()?;
+        .output()
+        .map_err(|error| {
+            std::io::Error::new(error.kind(), format!("Could not run rustc: {error}"))
+        })?;
     if !output.status.success() {
         return Err(std::io::Error::other(format!(
             "native linker failed ({}): {}",
