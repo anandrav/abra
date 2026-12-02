@@ -29,6 +29,7 @@ struct IntrinsicFuncs {
     exit: FuncId,
     print_string: FuncId,
     concat_strings: FuncId,
+    compare_strings: FuncId,
     string_from_int: FuncId,
     string_from_float: FuncId,
     divide_int: FuncId,
@@ -101,6 +102,16 @@ fn declare_intrinsic_funcs(module: &mut ObjectModule) -> IntrinsicFuncs {
             .unwrap()
     };
 
+    let compare_strings = {
+        let mut sig = module.make_signature();
+        sig.params.push(AbiParam::new(pointer));
+        sig.params.push(AbiParam::new(pointer));
+        sig.returns.push(AbiParam::new(types::I32));
+        module
+            .declare_function("compare_strings", Linkage::Import, &sig)
+            .unwrap()
+    };
+
     let string_from_int = {
         let mut sig = module.make_signature();
         sig.params.push(AbiParam::new(types::I64));
@@ -133,6 +144,7 @@ fn declare_intrinsic_funcs(module: &mut ObjectModule) -> IntrinsicFuncs {
         exit,
         print_string,
         concat_strings,
+        compare_strings,
         string_from_int,
         string_from_float,
         divide_int: module
@@ -428,6 +440,77 @@ impl LoweringContext {
                 self.lower_stmt(stmts.last().unwrap(), func)
             }
             ExprKind::Intrinsic(op, args) => match op {
+                IntrinsicOperation::EqualInt
+                | IntrinsicOperation::LessThanInt
+                | IntrinsicOperation::LessThanOrEqualInt
+                | IntrinsicOperation::GreaterThanInt
+                | IntrinsicOperation::GreaterThanOrEqualInt => {
+                    let left = self.lower_expr(&args[0], func).unwrap();
+                    let right = self.lower_expr(&args[1], func).unwrap();
+                    let condition = match op {
+                        IntrinsicOperation::EqualInt => IntCC::Equal,
+                        IntrinsicOperation::LessThanInt => IntCC::SignedLessThan,
+                        IntrinsicOperation::LessThanOrEqualInt => IntCC::SignedLessThanOrEqual,
+                        IntrinsicOperation::GreaterThanInt => IntCC::SignedGreaterThan,
+                        IntrinsicOperation::GreaterThanOrEqualInt => {
+                            IntCC::SignedGreaterThanOrEqual
+                        }
+                        _ => unreachable!(),
+                    };
+                    Some(func.builder.ins().icmp(condition, left, right))
+                }
+                IntrinsicOperation::EqualFloat
+                | IntrinsicOperation::LessThanFloat
+                | IntrinsicOperation::LessThanOrEqualFloat
+                | IntrinsicOperation::GreaterThanFloat
+                | IntrinsicOperation::GreaterThanOrEqualFloat => {
+                    let left = self.lower_expr(&args[0], func).unwrap();
+                    let right = self.lower_expr(&args[1], func).unwrap();
+                    // Match the VM's f64::total_cmp ordering, including signed zeros and NaNs.
+                    let [left, right] = [left, right].map(|value| {
+                        let bits = func
+                            .builder
+                            .ins()
+                            .bitcast(types::I64, MemFlags::new(), value);
+                        let sign = func.builder.ins().sshr_imm(bits, 63);
+                        let mask = func.builder.ins().ushr_imm(sign, 1);
+                        func.builder.ins().bxor(bits, mask)
+                    });
+                    let condition = match op {
+                        IntrinsicOperation::EqualFloat => IntCC::Equal,
+                        IntrinsicOperation::LessThanFloat => IntCC::SignedLessThan,
+                        IntrinsicOperation::LessThanOrEqualFloat => IntCC::SignedLessThanOrEqual,
+                        IntrinsicOperation::GreaterThanFloat => IntCC::SignedGreaterThan,
+                        IntrinsicOperation::GreaterThanOrEqualFloat => {
+                            IntCC::SignedGreaterThanOrEqual
+                        }
+                        _ => unreachable!(),
+                    };
+                    Some(func.builder.ins().icmp(condition, left, right))
+                }
+                IntrinsicOperation::EqualString
+                | IntrinsicOperation::LessThanString
+                | IntrinsicOperation::LessThanOrEqualString
+                | IntrinsicOperation::GreaterThanString
+                | IntrinsicOperation::GreaterThanOrEqualString => {
+                    let left = self.lower_expr(&args[0], func).unwrap();
+                    let right = self.lower_expr(&args[1], func).unwrap();
+                    let callee =
+                        func.function_ref(self.intrinsic_funcs.compare_strings, &mut self.module);
+                    let call = func.builder.ins().call(callee, &[left, right]);
+                    let result = func.builder.inst_results(call)[0];
+                    let condition = match op {
+                        IntrinsicOperation::EqualString => IntCC::Equal,
+                        IntrinsicOperation::LessThanString => IntCC::SignedLessThan,
+                        IntrinsicOperation::LessThanOrEqualString => IntCC::SignedLessThanOrEqual,
+                        IntrinsicOperation::GreaterThanString => IntCC::SignedGreaterThan,
+                        IntrinsicOperation::GreaterThanOrEqualString => {
+                            IntCC::SignedGreaterThanOrEqual
+                        }
+                        _ => unreachable!(),
+                    };
+                    Some(func.builder.ins().icmp_imm(condition, result, 0))
+                }
                 IntrinsicOperation::AddInt
                 | IntrinsicOperation::SubtractInt
                 | IntrinsicOperation::MultiplyInt => {

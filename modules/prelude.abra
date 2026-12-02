@@ -306,7 +306,7 @@ implement Ord for bool {
     fn less_than(a, b) = (not a) and b
     fn less_than_or_equal(a, b) = not (a and not b)
     fn greater_than(a, b) = a and (not b)
-    fn greater_than_or_equal(a, b) = a and not b
+    fn greater_than_or_equal(a, b) = a or (not b)
 }
 
 implement Ord for string {

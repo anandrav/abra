@@ -5,6 +5,7 @@ use crate::ast::{
 use crate::intrinsic::IntrinsicOperation;
 use crate::mir;
 use crate::mir::MirContext;
+use crate::parse::PrefixOp;
 use crate::statics::typecheck::{Monotype, SolvedType};
 use crate::statics::{Declaration, FuncResolutionKind, PolytypeDeclaration, StaticsContext, Type};
 use crate::translate_helpers::*;
@@ -240,6 +241,12 @@ impl Translator {
                 | BinaryOperator::Multiply
                 | BinaryOperator::Divide
                 | BinaryOperator::Pow
+                | BinaryOperator::Equal
+                | BinaryOperator::NotEqual
+                | BinaryOperator::LessThan
+                | BinaryOperator::LessThanOrEqual
+                | BinaryOperator::GreaterThan
+                | BinaryOperator::GreaterThanOrEqual
                 | BinaryOperator::Format => {
                     let function_name = match op {
                         BinaryOperator::Add => "prelude.Num.add",
@@ -247,6 +254,11 @@ impl Translator {
                         BinaryOperator::Multiply => "prelude.Num.multiply",
                         BinaryOperator::Divide => "prelude.Num.divide",
                         BinaryOperator::Pow => "prelude.Num.power",
+                        BinaryOperator::Equal | BinaryOperator::NotEqual => "prelude.Equal.equal",
+                        BinaryOperator::LessThan => "prelude.Ord.less_than",
+                        BinaryOperator::LessThanOrEqual => "prelude.Ord.less_than_or_equal",
+                        BinaryOperator::GreaterThan => "prelude.Ord.greater_than",
+                        BinaryOperator::GreaterThanOrEqual => "prelude.Ord.greater_than_or_equal",
                         BinaryOperator::Format => "prelude.format_append",
                         _ => unreachable!(),
                     };
@@ -258,7 +270,7 @@ impl Translator {
                         ],
                         self.get_ty(mono, expr.node()).unwrap().into(),
                     );
-                    self.translate_func_call(
+                    let call = self.translate_func_call(
                         &declaration,
                         vec![
                             self.translate_expr(left, st, mono),
@@ -266,7 +278,20 @@ impl Translator {
                         ],
                         signature,
                         st,
-                    )
+                    );
+                    if *op == BinaryOperator::NotEqual {
+                        mir::ExprKind::Unop(
+                            PrefixOp::Not,
+                            mir::Expr {
+                                kind: call,
+                                span: expr.loc.clone(),
+                                id: NodeId::new(),
+                            }
+                            .into(),
+                        )
+                    } else {
+                        call
+                    }
                 }
                 BinaryOperator::Mod => mir::ExprKind::Intrinsic(
                     IntrinsicOperation::Modulo,
@@ -299,7 +324,6 @@ impl Translator {
                     };
                     mir::ExprKind::IfElse(left.into(), then_branch.into(), Some(else_branch.into()))
                 }
-                _ => unimplemented!("{op:?}"),
             },
             ExprKind::Unop(op, right) => {
                 mir::ExprKind::Unop(op.clone(), self.translate_expr(right, st, mono).into())

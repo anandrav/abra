@@ -3,6 +3,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 use std::alloc::{Layout, alloc};
+use std::cmp::Ordering;
 use std::io::{self, Write};
 use std::{mem, ptr, slice};
 
@@ -73,6 +74,18 @@ pub unsafe extern "C" fn concat_strings(
         ptr::copy_nonoverlapping(right.as_ptr(), output.add(left.len()), right.len());
     }
     result
+}
+
+/// # Safety
+/// Both arguments must be valid Abra strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn compare_strings(left: *const AbraString, right: *const AbraString) -> i32 {
+    let (left, right) = unsafe { (string_bytes(left), string_bytes(right)) };
+    match left.cmp(right) {
+        Ordering::Less => -1,
+        Ordering::Equal => 0,
+        Ordering::Greater => 1,
+    }
 }
 
 #[unsafe(no_mangle)]
