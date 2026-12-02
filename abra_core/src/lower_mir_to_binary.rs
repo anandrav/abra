@@ -468,12 +468,12 @@ impl LoweringContext {
                     let right = self.lower_expr(&args[1], func).unwrap();
                     // Match the VM's f64::total_cmp ordering, including signed zeros and NaNs.
                     let [left, right] = [left, right].map(|value| {
-                        let bits = func
-                            .builder
-                            .ins()
-                            .bitcast(types::I64, MemFlags::new(), value);
-                        let sign = func.builder.ins().sshr_imm(bits, 63);
-                        let mask = func.builder.ins().ushr_imm(sign, 1);
+                        let bits =
+                            func.builder
+                                .ins()
+                                .bitcast(types::I64, ir::MemFlagsData::new(), value);
+                        let sign = func.builder.ins().sshr_imm_u(bits, 63);
+                        let mask = func.builder.ins().ushr_imm_u(sign, 1);
                         func.builder.ins().bxor(bits, mask)
                     });
                     let condition = match op {
@@ -509,7 +509,7 @@ impl LoweringContext {
                         }
                         _ => unreachable!(),
                     };
-                    Some(func.builder.ins().icmp_imm(condition, result, 0))
+                    Some(func.builder.ins().icmp_imm_s(condition, result, 0))
                 }
                 IntrinsicOperation::AddInt
                 | IntrinsicOperation::SubtractInt

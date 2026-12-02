@@ -134,6 +134,79 @@ fn check(label: string, value: bool) -> bool {
 }
 
 #[test]
+fn comparison_operators() {
+    let src = r#"
+compare(1, 2)
+compare(2, 2)
+compare(3, 2)
+compare(-2.0, -3.0)
+compare(2.5, 2.5)
+compare(1.5, 2.5)
+compare(0.0 * (-1.0), 0.0)
+let nan = (-1.0) ^ 0.5
+compare(nan, nan)
+compare('a' .. 'b', 'ab')
+compare('ab', 'ac')
+compare('ac', 'ab')
+compare('', '')
+compare('', 'a')
+compare('a', 'aa')
+compare('a\x00b', 'a\x00c')
+compare('é', 'z')
+compare(false, true)
+compare(true, false)
+compare(true, true)
+compare(false, false)
+compare(nil, nil)
+
+fn compare(a: T Equal Ord, b: T) {
+    println((a == b) .. ' ' .. (a != b) .. ' ' .. (a < b) .. ' ' .. \
+            (a <= b) .. ' ' .. (a > b) .. ' ' .. (a >= b))
+}
+"#;
+    expect_output(
+        src,
+        concat!(
+            "false true true true false false\n",
+            "true false false true false true\n",
+            "false true false false true true\n",
+            "false true false false true true\n",
+            "true false false true false true\n",
+            "false true true true false false\n",
+            "false true true true false false\n",
+            "true false false true false true\n",
+            "true false false true false true\n",
+            "false true true true false false\n",
+            "false true false false true true\n",
+            "true false false true false true\n",
+            "false true true true false false\n",
+            "false true true true false false\n",
+            "false true true true false false\n",
+            "false true false false true true\n",
+            "false true true true false false\n",
+            "false true false false true true\n",
+            "true false false true false true\n",
+            "true false false true false true\n",
+            "true false false true false true\n",
+        ),
+    );
+}
+
+#[test]
+fn comparison_evaluation_order() {
+    let src = r#"
+println(touch('a') == touch('b'))
+println(touch('c') != touch('d'))
+println(number('e', 1) < number('f', 2))
+println(number('g', 2) >= number('h', 1))
+
+fn touch(label: string) { print(label) }
+fn number(label: string, value: int) -> int { print(label); value }
+"#;
+    expect_output(src, "abtrue\ncdfalse\neftrue\nghtrue\n");
+}
+
+#[test]
 fn let_statement() {
     let src = r#"
 let x = 2;
