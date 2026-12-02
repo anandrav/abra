@@ -76,13 +76,17 @@ pub unsafe extern "C" fn concat_strings(
     result
 }
 
-// TODO: these are kinda inefficient because they create a Rust string then create an Abra string
 #[unsafe(no_mangle)]
 pub extern "C" fn string_from_int(value: i64) -> *mut AbraString {
-    string_from_bytes(value.to_string().as_bytes())
+    let mut buffer = io::Cursor::new([0; 20]);
+    write!(&mut buffer, "{value}").unwrap();
+    string_from_bytes(&buffer.get_ref()[..buffer.position() as usize])
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn string_from_float(value: f64) -> *mut AbraString {
-    string_from_bytes(value.to_string().as_bytes())
+    // Rust's fixed-decimal formatting can require hundreds of bytes for tiny floats.
+    let mut buffer = io::Cursor::new([0; 512]);
+    write!(&mut buffer, "{value}").unwrap();
+    string_from_bytes(&buffer.get_ref()[..buffer.position() as usize])
 }
