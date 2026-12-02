@@ -80,6 +80,60 @@ fn square(x: T Num) -> T { x * x }
 }
 
 #[test]
+fn boolean_operators() {
+    let src = r#"
+println(false and false)
+println(false and true)
+println(true and false)
+println(true and true)
+println(false or false)
+println(false or true)
+println(true or false)
+println(true or true)
+println(not false)
+println(not true)
+println(not (true and (false or not false)))
+println(both(true, not false))
+
+fn both(left: bool, right: bool) -> bool { left and right }
+"#;
+    expect_output(
+        src,
+        "false\nfalse\nfalse\ntrue\nfalse\ntrue\ntrue\ntrue\ntrue\nfalse\nfalse\ntrue\n",
+    );
+}
+
+#[test]
+fn boolean_short_circuit() {
+    let src = r#"
+println(check('a', false) and check('x', true))
+println(check('b', true) or check('x', false))
+println(check('c', true) and check('d', false))
+println(check('e', false) or check('f', true))
+println(check('g', true) and (check('h', false) or check('i', true)))
+
+var flag = false
+let skipped_and = false and { flag = true; true }
+println(flag)
+let skipped_or = true or { flag = true; false }
+println(flag)
+let evaluated_and = true and { flag = true; true }
+println(flag)
+let evaluated_or = false or { flag = false; false }
+println(flag)
+
+fn check(label: string, value: bool) -> bool {
+    print(label)
+    value
+}
+"#;
+    expect_output(
+        src,
+        "afalse\nbtrue\ncdfalse\neftrue\nghitrue\nfalse\nfalse\ntrue\nfalse\n",
+    );
+}
+
+#[test]
 fn let_statement() {
     let src = r#"
 let x = 2;

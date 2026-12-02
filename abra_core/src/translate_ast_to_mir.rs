@@ -275,6 +275,30 @@ impl Translator {
                         self.translate_expr(right, st, mono),
                     ],
                 ),
+                BinaryOperator::And | BinaryOperator::Or => {
+                    let left = self.translate_expr(left, st, mono);
+                    let right = mir::Stmt {
+                        kind: mir::StmtKind::Expr(self.translate_expr(right, st, mono).into()),
+                        span: right.loc.clone(),
+                    };
+                    let short_circuit = mir::Stmt {
+                        kind: mir::StmtKind::Expr(
+                            mir::Expr {
+                                kind: mir::ExprKind::Bool(*op == BinaryOperator::Or),
+                                span: expr.loc.clone(),
+                                id: NodeId::new(),
+                            }
+                            .into(),
+                        ),
+                        span: expr.loc.clone(),
+                    };
+                    let (then_branch, else_branch) = match op {
+                        BinaryOperator::And => (right, short_circuit),
+                        BinaryOperator::Or => (short_circuit, right),
+                        _ => unreachable!(),
+                    };
+                    mir::ExprKind::IfElse(left.into(), then_branch.into(), Some(else_branch.into()))
+                }
                 _ => unimplemented!("{op:?}"),
             },
             ExprKind::Unop(op, right) => {
