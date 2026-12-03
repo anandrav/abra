@@ -456,6 +456,53 @@ println(sum)
 }
 
 #[test]
+fn while_break_and_continue() {
+    let src = r#"
+var value = 0
+var sum = 0
+while value < 6 {
+    value += 1
+    if value % 2 == 0 { continue }
+    if value == 5 { break }
+    sum += value
+}
+println(value)
+println(sum)
+while value < 10 {
+    value += 1
+    if value < 8 { continue } else { break }
+    println('unreachable')
+}
+println(value)
+"#;
+    expect_output(src, "5\n4\n8\n");
+}
+
+#[test]
+fn while_nested_break_and_continue() {
+    let src = r#"
+var outer = 0
+var sum = 0
+while outer < 3 {
+    outer += 1
+    var inner = 0
+    while inner < 5 {
+        inner += 1
+        if inner == 1 { continue }
+        if inner == 3 { break }
+        sum += outer * 10 + inner
+    }
+    println(inner)
+    sum += 100
+    if outer < 3 { continue } else { break }
+}
+println(outer)
+println(sum)
+"#;
+    expect_output(src, "3\n3\n3\n3\n366\n");
+}
+
+#[test]
 fn while_condition_side_effects() {
     let src = r#"
 var checks = 0

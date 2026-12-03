@@ -59,6 +59,7 @@ pub struct FunctionContext<'a> {
     variables: HashMap<AstNode, Variable>,
     function_refs: HashMap<FuncId, ir::FuncRef>,
     data_refs: HashMap<DataId, ir::GlobalValue>,
+    loop_blocks: Vec<(Block, Block)>,
 }
 
 impl<'a> FunctionContext<'a> {
@@ -68,6 +69,7 @@ impl<'a> FunctionContext<'a> {
             variables: Default::default(),
             function_refs: Default::default(),
             data_refs: Default::default(),
+            loop_blocks: Vec::new(),
         }
     }
 
@@ -708,7 +710,7 @@ impl LoweringContext {
                             Some(func.builder.ins().ineg(value))
                         }
                     }
-                    PrefixOp::Not => Some(func.builder.ins().icmp_imm(IntCC::Equal, value, 0)),
+                    PrefixOp::Not => Some(func.builder.ins().icmp_imm_s(IntCC::Equal, value, 0)),
                 }
             }
             ExprKind::Variable(_) => {
@@ -791,6 +793,16 @@ impl LoweringContext {
                 func.builder.ins().return_(value.as_slice());
                 return ControlFlow::Break(());
             }
+            StmtKind::Break => {
+                let (_, exit_block) = func.loop_blocks.last().unwrap();
+                func.builder.ins().jump(*exit_block, &[]);
+                return ControlFlow::Break(());
+            }
+            StmtKind::Continue => {
+                let (condition_block, _) = func.loop_blocks.last().unwrap();
+                func.builder.ins().jump(*condition_block, &[]);
+                return ControlFlow::Break(());
+            }
             StmtKind::WhileLoop(cond, statements) => {
                 let condition_block = func.builder.create_block();
                 let body_block = func.builder.create_block();
@@ -811,7 +823,10 @@ impl LoweringContext {
 
                 func.builder.switch_to_block(body_block);
                 func.builder.seal_block(body_block);
-                if self.lower_stmts(statements, func).is_continue() {
+                func.loop_blocks.push((condition_block, exit_block));
+                let body_result = self.lower_stmts(statements, func);
+                func.loop_blocks.pop();
+                if body_result.is_continue() {
                     func.builder.ins().jump(condition_block, &[]);
                 }
                 // The loop back edge must exist before sealing the condition block.
@@ -821,7 +836,6 @@ impl LoweringContext {
                 func.builder.seal_block(exit_block);
                 None
             }
-            _ => unimplemented!("{:#?}", stmt.kind),
         };
         ControlFlow::Continue(value)
     }
