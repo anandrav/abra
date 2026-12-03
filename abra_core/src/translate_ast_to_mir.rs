@@ -224,7 +224,13 @@ impl Translator {
             StmtKind::Break => mir::StmtKind::Break,
             StmtKind::Return(_expr) => unimplemented!(),
 
-            StmtKind::WhileLoop(_, _) => unimplemented!(),
+            StmtKind::WhileLoop(cond, statements) => mir::StmtKind::WhileLoop(
+                self.translate_expr(cond, st, mono).into(),
+                statements
+                    .iter()
+                    .map(|stmt| self.translate_stmt(stmt, st, mono))
+                    .collect(),
+            ),
             StmtKind::ForLoop(_, _, _) => unimplemented!(),
         };
 

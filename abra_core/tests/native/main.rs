@@ -303,6 +303,72 @@ exit(x)
 }
 
 #[test]
+fn while_assignment() {
+    let src = r#"
+var value = 0
+while false {
+    value = 100
+    println('unreachable')
+}
+while false {}
+var sum = 0
+while value < 5 {
+    value += 1
+    let doubled = value * 2
+    sum += doubled
+    doubled
+}
+println(value)
+println(sum)
+while value > 3 { value -= 1 }
+println(value)
+"#;
+    expect_output(src, "5\n30\n3\n");
+}
+
+#[test]
+fn while_nested_and_shadowing() {
+    let src = r#"
+var outer = 0
+var sum = 0
+while outer < 3 {
+    var inner = 0
+    while inner < outer {
+        sum += outer + inner
+        inner += 1
+    }
+    {
+        let outer = 100
+        sum += outer
+    }
+    outer += 1
+}
+println(outer)
+println(sum)
+"#;
+    expect_output(src, "3\n306\n");
+}
+
+#[test]
+fn while_condition_side_effects() {
+    let src = r#"
+var checks = 0
+while {
+    checks += 1
+    if checks < 4 { true } else { false }
+} {}
+println(checks)
+
+var value = 0
+while { print(value); value < 3 } {
+    value += 1
+}
+println(value)
+"#;
+    expect_output(src, "4\n01233\n");
+}
+
+#[test]
 fn functions_arithmetic() {
     let src = r#"
 let x = add(2, 3)

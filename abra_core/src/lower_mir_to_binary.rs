@@ -646,6 +646,31 @@ impl LoweringContext {
                 }
                 _ => unimplemented!("{:#?}", lhs.kind),
             },
+            StmtKind::WhileLoop(cond, statements) => {
+                let condition_block = func.builder.create_block();
+                let body_block = func.builder.create_block();
+                let exit_block = func.builder.create_block();
+                func.builder.ins().jump(condition_block, &[]);
+
+                func.builder.switch_to_block(condition_block);
+                let cond = self.lower_expr(cond, func).unwrap();
+                func.builder
+                    .ins()
+                    .brif(cond, body_block, &[], exit_block, &[]);
+
+                func.builder.switch_to_block(body_block);
+                func.builder.seal_block(body_block);
+                for stmt in statements {
+                    self.lower_stmt(stmt, func);
+                }
+                func.builder.ins().jump(condition_block, &[]);
+                // The loop back edge must exist before sealing the condition block.
+                func.builder.seal_block(condition_block);
+
+                func.builder.switch_to_block(exit_block);
+                func.builder.seal_block(exit_block);
+                None
+            }
             _ => unimplemented!("{:#?}", stmt.kind),
         }
     }

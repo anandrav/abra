@@ -97,7 +97,7 @@ pub(crate) enum StmtKind {
     Continue,
     Break,
     Return(Option<Box<Expr>>),
-    Loop,
+    WhileLoop(Box<Expr>, Vec<Stmt>),
 }
 
 #[derive(Debug)]
