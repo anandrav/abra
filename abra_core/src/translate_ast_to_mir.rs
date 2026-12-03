@@ -27,6 +27,7 @@ pub(crate) struct TranslatorState {
     func_queue: Vec<FuncDesc>,
 
     mir_context: MirContext, // building this to be used by later stage of compiler
+    in_function: bool,
 }
 
 #[derive(Debug, Clone, PartialOrd, Ord, PartialEq, Eq, Hash)]
@@ -94,6 +95,7 @@ impl Translator {
             unreachable!("program has no main file")
         };
 
+        st.in_function = true;
         while !st.func_queue.is_empty() {
             // Generate mir for function bodies
             for desc in take(&mut st.func_queue) {
@@ -222,7 +224,12 @@ impl Translator {
             StmtKind::Expr(expr) => mir::StmtKind::Expr(self.translate_expr(expr, st, mono).into()),
             StmtKind::Continue => mir::StmtKind::Continue,
             StmtKind::Break => mir::StmtKind::Break,
-            StmtKind::Return(_expr) => unimplemented!(),
+            StmtKind::Return(expr) => mir::StmtKind::Return(if st.in_function {
+                expr.as_ref()
+                    .map(|expr| self.translate_expr(expr, st, mono).into())
+            } else {
+                None
+            }),
 
             StmtKind::WhileLoop(cond, statements) => mir::StmtKind::WhileLoop(
                 self.translate_expr(cond, st, mono).into(),

@@ -580,6 +580,112 @@ fn recurse(done: bool) -> int {
 }
 
 #[test]
+fn explicit_return() {
+    let src = r#"
+println(identity(7))
+empty()
+void_value()
+return println('unreachable')
+println('unreachable')
+
+fn identity(value: T) -> T {
+    return value
+    print('unreachable')
+    value
+}
+fn empty() {
+    return
+    println('unreachable')
+}
+fn void_value() { return println('done') }
+"#;
+    expect_output(src, "7\ndone\n");
+}
+
+#[test]
+fn return_from_branches() {
+    let src = r#"
+println(guard(true))
+println(guard(false))
+println(choose(true))
+println(choose(false))
+println(other(true))
+println(other(false))
+println(both(true))
+println(both(false))
+println(short_circuit(false))
+println(short_circuit(true))
+
+fn guard(flag: bool) -> int {
+    if flag { return 1 }
+    2
+}
+fn choose(flag: bool) -> int {
+    let value = if flag { return 7 } else { 9 }
+    value
+}
+fn other(flag: bool) -> int {
+    if flag { 11 } else { return 13 }
+}
+fn both(flag: bool) -> int {
+    if flag { return 15 } else { return 17 }
+}
+fn short_circuit(flag: bool) -> bool {
+    flag and { return true }
+}
+"#;
+    expect_output(src, "1\n2\n7\n9\n11\n13\n15\n17\nfalse\ntrue\n");
+}
+
+#[test]
+fn return_from_loops() {
+    let src = r#"
+println(find(2))
+println(find(8))
+println(first())
+println(condition())
+
+fn find(stop: int) -> int {
+    var value = 0
+    while value < 4 {
+        if value == stop { return value }
+        value += 1
+    }
+    -1
+}
+fn first() -> int {
+    while true { return 7 }
+    0
+}
+fn condition() -> int {
+    while { return 9 } { println('unreachable') }
+    0
+}
+"#;
+    expect_output(src, "2\n-1\n7\n9\n");
+}
+
+#[test]
+fn return_from_nested_expressions() {
+    let src = r#"
+println(assign(true))
+println(assign(false))
+println(intrinsic())
+
+fn assign(flag: bool) -> int {
+    var value = 0
+    value = if flag { return 5 } else { 20 }
+    add({ print('a'); 1 }, { return value }, { print('unreachable'); 3 })
+}
+fn add(a: int, b: int, c: int) -> int { a + b + c }
+fn intrinsic() -> int {
+    int_from_float({ return 3 })
+}
+"#;
+    expect_output(src, "5\na20\n3\n");
+}
+
+#[test]
 fn hello_world() {
     let src = r#"
 println('hello world')

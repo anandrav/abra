@@ -9,6 +9,7 @@ use cranelift::prelude::*;
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use std::fs;
+use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::process::Command;
 use utils::hash::HashMap;
@@ -414,22 +415,27 @@ impl LoweringContext {
             let value = function_context.builder.block_params(block)[index];
             self.bind_variable(&param.pat, value, &mut function_context);
         }
-        let value = self.lower_expr(&func.body, &mut function_context);
-        let return_value = match func.ret_ty {
-            Monotype::Void => None,
-            _ => Some(value.unwrap()),
-        };
-        function_context
-            .builder
-            .ins()
-            .return_(return_value.as_slice());
+        if let ControlFlow::Continue(value) = self.lower_expr(&func.body, &mut function_context) {
+            let return_value = match func.ret_ty {
+                Monotype::Void => None,
+                _ => Some(value.unwrap()),
+            };
+            function_context
+                .builder
+                .ins()
+                .return_(return_value.as_slice());
+        }
 
         function_context.builder.seal_block(block);
         function_context.builder.finalize(config);
     }
 
-    fn lower_expr(&mut self, expr: &Expr, func: &mut FunctionContext) -> Option<Value> {
-        match &expr.kind {
+    fn lower_expr(
+        &mut self,
+        expr: &Expr,
+        func: &mut FunctionContext,
+    ) -> ControlFlow<(), Option<Value>> {
+        let value = match &expr.kind {
             ExprKind::Nil => None,
             ExprKind::Int(n) => Some(func.builder.ins().iconst(types::I64, *n)),
             ExprKind::Float(n) => Some(func.builder.ins().f64const(n.parse::<f64>().unwrap())),
@@ -456,7 +462,7 @@ impl LoweringContext {
                 )
             }
             ExprKind::IfElse(cond, tbranch, ebranch) => {
-                let cond = self.lower_expr(cond, func).unwrap();
+                let cond = self.lower_expr(cond, func)?.unwrap();
                 let then_block = func.builder.create_block();
                 let else_block = func.builder.create_block();
                 let merge_block = func.builder.create_block();
@@ -467,46 +473,49 @@ impl LoweringContext {
                 func.builder.switch_to_block(then_block);
                 func.builder.seal_block(then_block);
 
-                let then_value = self.lower_stmt(tbranch, func);
-                let then_arg = then_value.map(ir::BlockArg::from);
-                func.builder.ins().jump(merge_block, then_arg.as_slice());
+                let then_result = self.lower_stmt(tbranch, func);
+                let then_value = if ebranch.is_some() {
+                    then_result.continue_value().flatten()
+                } else {
+                    None
+                };
+                if then_result.is_continue() {
+                    let then_arg = then_value.map(ir::BlockArg::from);
+                    func.builder.ins().jump(merge_block, then_arg.as_slice());
+                }
 
                 func.builder.switch_to_block(else_block);
                 func.builder.seal_block(else_block);
-                let else_value = ebranch
-                    .as_ref()
-                    .and_then(|branch| self.lower_stmt(branch, func));
-                let else_arg = else_value.map(ir::BlockArg::from);
-                func.builder.ins().jump(merge_block, else_arg.as_slice());
+                let else_result = match ebranch {
+                    Some(branch) => self.lower_stmt(branch, func),
+                    None => ControlFlow::Continue(None),
+                };
+                let else_value = else_result.continue_value().flatten();
+                if else_result.is_continue() {
+                    let else_arg = else_value.map(ir::BlockArg::from);
+                    func.builder.ins().jump(merge_block, else_arg.as_slice());
+                }
 
-                func.builder.switch_to_block(merge_block);
+                let value = then_value.or(else_value).map(|value| {
+                    let ty = func.builder.func.dfg.value_type(value);
+                    func.builder.append_block_param(merge_block, ty)
+                });
                 func.builder.seal_block(merge_block);
-
-                if let Some(then_value) = then_value
-                    && ebranch.is_some()
-                {
-                    let ty = func.builder.func.dfg.value_type(then_value);
-                    return Some(func.builder.append_block_param(merge_block, ty));
+                if then_result.is_break() && else_result.is_break() {
+                    return ControlFlow::Break(());
                 }
-                None
+                func.builder.switch_to_block(merge_block);
+                value
             }
-            ExprKind::Block(stmts) => {
-                if stmts.is_empty() {
-                    return None;
-                }
-                for stmt in &stmts[..stmts.len() - 1] {
-                    self.lower_stmt(stmt, func);
-                }
-                self.lower_stmt(stmts.last().unwrap(), func)
-            }
+            ExprKind::Block(stmts) => return self.lower_stmts(stmts, func),
             ExprKind::Intrinsic(op, args) => match op {
                 IntrinsicOperation::EqualInt
                 | IntrinsicOperation::LessThanInt
                 | IntrinsicOperation::LessThanOrEqualInt
                 | IntrinsicOperation::GreaterThanInt
                 | IntrinsicOperation::GreaterThanOrEqualInt => {
-                    let left = self.lower_expr(&args[0], func).unwrap();
-                    let right = self.lower_expr(&args[1], func).unwrap();
+                    let left = self.lower_expr(&args[0], func)?.unwrap();
+                    let right = self.lower_expr(&args[1], func)?.unwrap();
                     let condition = match op {
                         IntrinsicOperation::EqualInt => IntCC::Equal,
                         IntrinsicOperation::LessThanInt => IntCC::SignedLessThan,
@@ -524,8 +533,8 @@ impl LoweringContext {
                 | IntrinsicOperation::LessThanOrEqualFloat
                 | IntrinsicOperation::GreaterThanFloat
                 | IntrinsicOperation::GreaterThanOrEqualFloat => {
-                    let left = self.lower_expr(&args[0], func).unwrap();
-                    let right = self.lower_expr(&args[1], func).unwrap();
+                    let left = self.lower_expr(&args[0], func)?.unwrap();
+                    let right = self.lower_expr(&args[1], func)?.unwrap();
                     // Match the VM's f64::total_cmp ordering, including signed zeros and NaNs.
                     let [left, right] = [left, right].map(|value| {
                         let bits =
@@ -553,8 +562,8 @@ impl LoweringContext {
                 | IntrinsicOperation::LessThanOrEqualString
                 | IntrinsicOperation::GreaterThanString
                 | IntrinsicOperation::GreaterThanOrEqualString => {
-                    let left = self.lower_expr(&args[0], func).unwrap();
-                    let right = self.lower_expr(&args[1], func).unwrap();
+                    let left = self.lower_expr(&args[0], func)?.unwrap();
+                    let right = self.lower_expr(&args[1], func)?.unwrap();
                     let callee =
                         func.function_ref(self.intrinsic_funcs.compare_strings, &mut self.module);
                     let call = func.builder.ins().call(callee, &[left, right]);
@@ -574,8 +583,8 @@ impl LoweringContext {
                 IntrinsicOperation::AddInt
                 | IntrinsicOperation::SubtractInt
                 | IntrinsicOperation::MultiplyInt => {
-                    let left = self.lower_expr(&args[0], func).unwrap();
-                    let right = self.lower_expr(&args[1], func).unwrap();
+                    let left = self.lower_expr(&args[0], func)?.unwrap();
+                    let right = self.lower_expr(&args[1], func)?.unwrap();
                     Some(match op {
                         IntrinsicOperation::AddInt => func.builder.ins().iadd(left, right),
                         IntrinsicOperation::SubtractInt => func.builder.ins().isub(left, right),
@@ -586,8 +595,8 @@ impl LoweringContext {
                 IntrinsicOperation::AddFloat
                 | IntrinsicOperation::SubtractFloat
                 | IntrinsicOperation::MultiplyFloat => {
-                    let left = self.lower_expr(&args[0], func).unwrap();
-                    let right = self.lower_expr(&args[1], func).unwrap();
+                    let left = self.lower_expr(&args[0], func)?.unwrap();
+                    let right = self.lower_expr(&args[1], func)?.unwrap();
                     Some(match op {
                         IntrinsicOperation::AddFloat => func.builder.ins().fadd(left, right),
                         IntrinsicOperation::SubtractFloat => func.builder.ins().fsub(left, right),
@@ -596,15 +605,15 @@ impl LoweringContext {
                     })
                 }
                 IntrinsicOperation::FloatFromInt => {
-                    let value = self.lower_expr(&args[0], func).unwrap();
+                    let value = self.lower_expr(&args[0], func)?.unwrap();
                     Some(func.builder.ins().fcvt_from_sint(types::F64, value))
                 }
                 IntrinsicOperation::IntFromFloat => {
-                    let value = self.lower_expr(&args[0], func).unwrap();
+                    let value = self.lower_expr(&args[0], func)?.unwrap();
                     Some(func.builder.ins().fcvt_to_sint_sat(types::I64, value))
                 }
                 IntrinsicOperation::Ceil | IntrinsicOperation::Floor | IntrinsicOperation::Sqrt => {
-                    let value = self.lower_expr(&args[0], func).unwrap();
+                    let value = self.lower_expr(&args[0], func)?.unwrap();
                     Some(match op {
                         IntrinsicOperation::Ceil => func.builder.ins().ceil(value),
                         IntrinsicOperation::Floor => func.builder.ins().floor(value),
@@ -613,7 +622,7 @@ impl LoweringContext {
                     })
                 }
                 IntrinsicOperation::StringCountBytes => {
-                    let string = self.lower_expr(&args[0], func).unwrap();
+                    let string = self.lower_expr(&args[0], func)?.unwrap();
                     Some(
                         func.builder
                             .ins()
@@ -665,23 +674,23 @@ impl LoweringContext {
                         IntrinsicOperation::Modulo => self.intrinsic_funcs.modulo,
                         _ => unreachable!(),
                     };
-                    let args: Vec<_> = args
-                        .iter()
-                        .map(|arg| self.lower_expr(arg, func).unwrap())
-                        .collect();
+                    let mut values = Vec::new();
+                    for arg in args {
+                        values.push(self.lower_expr(arg, func)?.unwrap());
+                    }
                     let callee = func.function_ref(id, &mut self.module);
-                    let call = func.builder.ins().call(callee, &args);
+                    let call = func.builder.ins().call(callee, &values);
                     Some(func.builder.inst_results(call)[0])
                 }
                 IntrinsicOperation::PrintString => {
-                    let arg = self.lower_expr(&args[0], func).unwrap();
+                    let arg = self.lower_expr(&args[0], func)?.unwrap();
                     let print_ref =
                         func.function_ref(self.intrinsic_funcs.print_string, &mut self.module);
                     func.builder.ins().call(print_ref, &[arg]);
                     None
                 }
                 IntrinsicOperation::Exit => {
-                    let arg = self.lower_expr(&args[0], func).unwrap();
+                    let arg = self.lower_expr(&args[0], func)?.unwrap();
                     let converted_arg = func.builder.ins().ireduce(types::I32, arg);
                     let exit_ref = func.function_ref(self.intrinsic_funcs.exit, &mut self.module);
                     func.builder.ins().call(exit_ref, &[converted_arg]);
@@ -690,7 +699,7 @@ impl LoweringContext {
                 _ => unimplemented!("{:#?}", expr.kind),
             },
             ExprKind::Unop(op, value) => {
-                let value = self.lower_expr(value, func).unwrap();
+                let value = self.lower_expr(value, func)?.unwrap();
                 match op {
                     PrefixOp::Minus => {
                         if func.builder.func.dfg.value_type(value) == types::F64 {
@@ -708,19 +717,34 @@ impl LoweringContext {
                 Some(func.builder.use_var(variable))
             }
             ExprKind::FuncCall(func_id, args) => {
-                let args: Vec<_> = args
-                    .iter()
-                    .filter_map(|arg| self.lower_expr(arg, func))
-                    .collect();
+                let mut values = Vec::new();
+                for arg in args {
+                    if let Some(value) = self.lower_expr(arg, func)? {
+                        values.push(value);
+                    }
+                }
                 let callee = func.function_ref(
                     self.function_declarations[*func_id as usize],
                     &mut self.module,
                 );
-                let call = func.builder.ins().call(callee, &args);
+                let call = func.builder.ins().call(callee, &values);
                 func.builder.inst_results(call).first().copied()
             }
             _ => unimplemented!("{:#?}", expr.kind),
+        };
+        ControlFlow::Continue(value)
+    }
+
+    fn lower_stmts(
+        &mut self,
+        statements: &[Stmt],
+        func: &mut FunctionContext,
+    ) -> ControlFlow<(), Option<Value>> {
+        let mut value = None;
+        for stmt in statements {
+            value = self.lower_stmt(stmt, func)?;
         }
+        ControlFlow::Continue(value)
     }
 
     fn bind_variable(&mut self, pat: &mir::Pat, value: Value, func: &mut FunctionContext) {
@@ -736,18 +760,22 @@ impl LoweringContext {
         }
     }
 
-    fn lower_stmt(&mut self, stmt: &Stmt, func: &mut FunctionContext) -> Option<Value> {
-        match &stmt.kind {
-            StmtKind::Expr(e) => self.lower_expr(e, func),
+    fn lower_stmt(
+        &mut self,
+        stmt: &Stmt,
+        func: &mut FunctionContext,
+    ) -> ControlFlow<(), Option<Value>> {
+        let value = match &stmt.kind {
+            StmtKind::Expr(e) => return self.lower_expr(e, func),
             StmtKind::Let(pat, expr) => {
-                if let Some(value) = self.lower_expr(expr, func) {
+                if let Some(value) = self.lower_expr(expr, func)? {
                     self.bind_variable(pat, value, func);
                 }
                 None
             }
             StmtKind::Assign(lhs, rhs) => match &lhs.kind {
                 ExprKind::Variable(_) => {
-                    let value = self.lower_expr(rhs, func).unwrap();
+                    let value = self.lower_expr(rhs, func)?.unwrap();
                     let node = self.mir_context.resolution_map[&lhs.id].clone();
                     let variable = func.variables[&node];
                     func.builder.def_var(variable, value);
@@ -755,6 +783,14 @@ impl LoweringContext {
                 }
                 _ => unimplemented!("{:#?}", lhs.kind),
             },
+            StmtKind::Return(expr) => {
+                let value = match expr {
+                    Some(expr) => self.lower_expr(expr, func)?,
+                    None => None,
+                };
+                func.builder.ins().return_(value.as_slice());
+                return ControlFlow::Break(());
+            }
             StmtKind::WhileLoop(cond, statements) => {
                 let condition_block = func.builder.create_block();
                 let body_block = func.builder.create_block();
@@ -762,17 +798,22 @@ impl LoweringContext {
                 func.builder.ins().jump(condition_block, &[]);
 
                 func.builder.switch_to_block(condition_block);
-                let cond = self.lower_expr(cond, func).unwrap();
+                let cond = match self.lower_expr(cond, func) {
+                    ControlFlow::Continue(value) => value.unwrap(),
+                    ControlFlow::Break(()) => {
+                        func.builder.seal_block(condition_block);
+                        return ControlFlow::Break(());
+                    }
+                };
                 func.builder
                     .ins()
                     .brif(cond, body_block, &[], exit_block, &[]);
 
                 func.builder.switch_to_block(body_block);
                 func.builder.seal_block(body_block);
-                for stmt in statements {
-                    self.lower_stmt(stmt, func);
+                if self.lower_stmts(statements, func).is_continue() {
+                    func.builder.ins().jump(condition_block, &[]);
                 }
-                func.builder.ins().jump(condition_block, &[]);
                 // The loop back edge must exist before sealing the condition block.
                 func.builder.seal_block(condition_block);
 
@@ -781,6 +822,7 @@ impl LoweringContext {
                 None
             }
             _ => unimplemented!("{:#?}", stmt.kind),
-        }
+        };
+        ControlFlow::Continue(value)
     }
 }
