@@ -5,7 +5,7 @@
 mod helper;
 
 use crate::helper::unwrap_or_panic;
-use crate::helper::{expect_exit_code, expect_output};
+use crate::helper::{expect_error, expect_exit_code, expect_output};
 use abra_core::MockFileProvider;
 use abra_core::compile_bytecode;
 use abra_core::vm::Runtime;
@@ -77,6 +77,112 @@ println(subtract_float(3.5, 1.0) * multiply_float(2.0, 3.0))
 fn square(x: T Num) -> T { x * x }
 "#;
     expect_output(src, "5\n18.75\n3\n-3\n3\n0.125\n-8\n6.25\n15\n");
+}
+
+#[test]
+fn numeric_conversions() {
+    let src = r#"
+println((42).to_float())
+println(float_from_int(-42))
+println(float_from_int(9007199254740993) == 9007199254740992.0)
+println(3.9.to_int())
+println(int_from_float(-3.9))
+println(int_from_float(0.0))
+println(int_from_float(0.75))
+println(int_from_float(sqrt(-1.0)))
+println(int_from_float(10.0 ^ 100.0))
+println(int_from_float(-(10.0 ^ 100.0)))
+println(int_from_float(10.0 ^ 1000.0))
+println(int_from_float(-(10.0 ^ 1000.0)))
+println(int_from_float(9223372036854774784.0))
+println(int_from_float(-9223372036854775808.0))
+"#;
+    expect_output(
+        src,
+        concat!(
+            "42\n-42\ntrue\n3\n-3\n0\n0\n0\n",
+            "9223372036854775807\n-9223372036854775808\n",
+            "9223372036854775807\n-9223372036854775808\n",
+            "9223372036854774784\n-9223372036854775808\n",
+        ),
+    );
+}
+
+#[test]
+fn float_math() {
+    let src = r#"
+println(1.25.ceil())
+println(floor(-1.25))
+println(ceil(-0.25))
+println(round(2.5))
+println((-2.5).round())
+println(round(0.499))
+println(round(-0.25))
+println(9.0.sqrt())
+println(sqrt(-1.0))
+println(near(sin(0.5), 0.479425538604203))
+println(near(cos(0.5), 0.8775825618903728))
+println(near(tan(0.5), 0.5463024898437905))
+println(near(asin(0.5), 0.5235987755982989))
+println(near(acos(0.5), 1.0471975511965979))
+println(near(atan(0.5), 0.4636476090008061))
+println(near(atan2(-1.0, 2.0), -0.4636476090008061))
+println(near(log(2.0), 0.6931471805599453))
+println(log2(8.0))
+println(log10(100.0))
+println(log(0.0))
+println(log(-1.0))
+println(asin(2.0))
+println(acos(2.0))
+
+fn near(actual: float, expected: float) -> bool {
+    actual > expected - 0.000000000001 and actual < expected + 0.000000000001
+}
+"#;
+    expect_output(
+        src,
+        concat!(
+            "2\n-2\n-0\n3\n-3\n0\n-0\n3\nNaN\n",
+            "true\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\n",
+            "3\n2\n-inf\nNaN\nNaN\nNaN\n",
+        ),
+    );
+}
+
+#[test]
+fn string_bytes() {
+    let src = r#"
+println(string_count_bytes(''))
+let text = 'A\x00é' .. '!'
+println(string_count_bytes(text))
+var index = 0
+while index < string_count_bytes(text) {
+    println(string_nth_byte(text, index))
+    index += 1
+}
+println(string_nth_byte({ print('s'); 'ab' }, { print('i'); 1 }))
+"#;
+    expect_output(src, "0\n5\n65\n0\n195\n169\n33\nsi98\n");
+}
+
+#[test]
+fn string_byte_out_of_bounds() {
+    for (src, error) in [
+        (
+            "string_nth_byte('abc', -1)",
+            "String byte index -1 is out of bounds for 3 bytes\n",
+        ),
+        (
+            "string_nth_byte('abc', 3)",
+            "String byte index 3 is out of bounds for 3 bytes\n",
+        ),
+        (
+            "string_nth_byte('', 0)",
+            "String byte index 0 is out of bounds for 0 bytes\n",
+        ),
+    ] {
+        expect_error(src, error);
+    }
 }
 
 #[test]

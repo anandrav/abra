@@ -88,6 +88,20 @@ pub unsafe extern "C" fn compare_strings(left: *const AbraString, right: *const 
     }
 }
 
+/// # Safety
+/// The string argument must be a valid Abra string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn string_nth_byte(string: *const AbraString, index: i64) -> i64 {
+    let bytes = unsafe { string_bytes(string) };
+    match bytes.get(index as usize) {
+        Some(byte) => i64::from(*byte),
+        None => fail(&format!(
+            "String byte index {index} is out of bounds for {} bytes",
+            bytes.len()
+        )),
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn string_from_int(value: i64) -> *mut AbraString {
     let mut buffer = io::Cursor::new([0; 20]);
@@ -132,6 +146,72 @@ pub extern "C" fn power_int(base: i64, exponent: i64) -> i64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn power_float(base: f64, exponent: f64) -> f64 {
     base.powf(exponent)
+}
+
+/// Rounds to the nearest integer, with halfway values rounded away from zero.
+#[unsafe(no_mangle)]
+pub extern "C" fn round_float(value: f64) -> f64 {
+    value.round()
+}
+
+/// Returns the sine of an angle in radians.
+#[unsafe(no_mangle)]
+pub extern "C" fn sin_float(value: f64) -> f64 {
+    value.sin()
+}
+
+/// Returns the cosine of an angle in radians.
+#[unsafe(no_mangle)]
+pub extern "C" fn cos_float(value: f64) -> f64 {
+    value.cos()
+}
+
+/// Returns the tangent of an angle in radians.
+#[unsafe(no_mangle)]
+pub extern "C" fn tan_float(value: f64) -> f64 {
+    value.tan()
+}
+
+/// Returns the inverse sine in radians.
+#[unsafe(no_mangle)]
+pub extern "C" fn asin_float(value: f64) -> f64 {
+    value.asin()
+}
+
+/// Returns the inverse cosine in radians.
+#[unsafe(no_mangle)]
+pub extern "C" fn acos_float(value: f64) -> f64 {
+    value.acos()
+}
+
+/// Returns the inverse tangent in radians.
+#[unsafe(no_mangle)]
+pub extern "C" fn atan_float(value: f64) -> f64 {
+    value.atan()
+}
+
+/// Returns the angle in radians for the point (x, y).
+#[unsafe(no_mangle)]
+pub extern "C" fn atan2_float(y: f64, x: f64) -> f64 {
+    y.atan2(x)
+}
+
+/// Returns the natural logarithm.
+#[unsafe(no_mangle)]
+pub extern "C" fn log_float(value: f64) -> f64 {
+    value.ln()
+}
+
+/// Returns the base-2 logarithm.
+#[unsafe(no_mangle)]
+pub extern "C" fn log2_float(value: f64) -> f64 {
+    value.log2()
+}
+
+/// Returns the base-10 logarithm.
+#[unsafe(no_mangle)]
+pub extern "C" fn log10_float(value: f64) -> f64 {
+    value.log10()
 }
 
 /// Returns the nonnegative remainder of integer division.

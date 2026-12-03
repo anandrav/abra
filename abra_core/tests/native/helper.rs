@@ -96,6 +96,20 @@ pub fn expect_output(src: &str, output: &str) {
     assert_eq!(stdout, output);
 }
 
+pub fn expect_error(src: &str, error: &str) {
+    let temp = TempFile::new();
+    unwrap_or_panic(compile_to_native(
+        "main.abra",
+        MockFileProvider::single_file(src),
+        &temp.path,
+    ));
+    let result = Command::new(&temp.path)
+        .output()
+        .expect("failed to run Abra program");
+    assert_eq!(result.status.code(), Some(1));
+    assert_eq!(String::from_utf8(result.stderr).unwrap(), error);
+}
+
 // pub fn should_fail(src: &str) {
 //     compile_bytecode("main.abra", MockFileProvider::single_file(src)).unwrap_err();
 // }

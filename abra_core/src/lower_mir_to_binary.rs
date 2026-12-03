@@ -32,6 +32,18 @@ struct IntrinsicFuncs {
     compare_strings: FuncId,
     string_from_int: FuncId,
     string_from_float: FuncId,
+    string_nth_byte: FuncId, // TODO: why is this an intrinsic again?
+    round: FuncId,
+    sin: FuncId,
+    cos: FuncId,
+    tan: FuncId,
+    asin: FuncId,
+    acos: FuncId,
+    atan: FuncId,
+    atan2: FuncId,
+    log: FuncId,
+    log2: FuncId,
+    log10: FuncId,
     divide_int: FuncId,
     divide_float: FuncId,
     power_int: FuncId,
@@ -130,6 +142,16 @@ fn declare_intrinsic_funcs(module: &mut ObjectModule) -> IntrinsicFuncs {
             .unwrap()
     };
 
+    let string_nth_byte = {
+        let mut sig = module.make_signature();
+        sig.params.push(AbiParam::new(pointer));
+        sig.params.push(AbiParam::new(types::I64));
+        sig.returns.push(AbiParam::new(types::I64));
+        module
+            .declare_function("string_nth_byte", Linkage::Import, &sig)
+            .unwrap()
+    };
+
     let mut int_sig = module.make_signature();
     int_sig.params.push(AbiParam::new(types::I64));
     int_sig.params.push(AbiParam::new(types::I64));
@@ -140,6 +162,10 @@ fn declare_intrinsic_funcs(module: &mut ObjectModule) -> IntrinsicFuncs {
     float_sig.params.push(AbiParam::new(types::F64));
     float_sig.returns.push(AbiParam::new(types::F64));
 
+    let mut unary_float_sig = module.make_signature();
+    unary_float_sig.params.push(AbiParam::new(types::F64));
+    unary_float_sig.returns.push(AbiParam::new(types::F64));
+
     IntrinsicFuncs {
         exit,
         print_string,
@@ -147,6 +173,40 @@ fn declare_intrinsic_funcs(module: &mut ObjectModule) -> IntrinsicFuncs {
         compare_strings,
         string_from_int,
         string_from_float,
+        string_nth_byte,
+        round: module
+            .declare_function("round_float", Linkage::Import, &unary_float_sig)
+            .unwrap(),
+        sin: module
+            .declare_function("sin_float", Linkage::Import, &unary_float_sig)
+            .unwrap(),
+        cos: module
+            .declare_function("cos_float", Linkage::Import, &unary_float_sig)
+            .unwrap(),
+        tan: module
+            .declare_function("tan_float", Linkage::Import, &unary_float_sig)
+            .unwrap(),
+        asin: module
+            .declare_function("asin_float", Linkage::Import, &unary_float_sig)
+            .unwrap(),
+        acos: module
+            .declare_function("acos_float", Linkage::Import, &unary_float_sig)
+            .unwrap(),
+        atan: module
+            .declare_function("atan_float", Linkage::Import, &unary_float_sig)
+            .unwrap(),
+        atan2: module
+            .declare_function("atan2_float", Linkage::Import, &float_sig)
+            .unwrap(),
+        log: module
+            .declare_function("log_float", Linkage::Import, &unary_float_sig)
+            .unwrap(),
+        log2: module
+            .declare_function("log2_float", Linkage::Import, &unary_float_sig)
+            .unwrap(),
+        log10: module
+            .declare_function("log10_float", Linkage::Import, &unary_float_sig)
+            .unwrap(),
         divide_int: module
             .declare_function("divide_int", Linkage::Import, &int_sig)
             .unwrap(),
@@ -535,9 +595,46 @@ impl LoweringContext {
                         _ => unreachable!(),
                     })
                 }
+                IntrinsicOperation::FloatFromInt => {
+                    let value = self.lower_expr(&args[0], func).unwrap();
+                    Some(func.builder.ins().fcvt_from_sint(types::F64, value))
+                }
+                IntrinsicOperation::IntFromFloat => {
+                    let value = self.lower_expr(&args[0], func).unwrap();
+                    Some(func.builder.ins().fcvt_to_sint_sat(types::I64, value))
+                }
+                IntrinsicOperation::Ceil | IntrinsicOperation::Floor | IntrinsicOperation::Sqrt => {
+                    let value = self.lower_expr(&args[0], func).unwrap();
+                    Some(match op {
+                        IntrinsicOperation::Ceil => func.builder.ins().ceil(value),
+                        IntrinsicOperation::Floor => func.builder.ins().floor(value),
+                        IntrinsicOperation::Sqrt => func.builder.ins().sqrt(value),
+                        _ => unreachable!(),
+                    })
+                }
+                IntrinsicOperation::StringCountBytes => {
+                    let string = self.lower_expr(&args[0], func).unwrap();
+                    Some(
+                        func.builder
+                            .ins()
+                            .load(types::I64, ir::MemFlagsData::new(), string, 0),
+                    )
+                }
                 IntrinsicOperation::ConcatStrings
                 | IntrinsicOperation::StringFromInt
                 | IntrinsicOperation::StringFromFloat
+                | IntrinsicOperation::StringNthByte
+                | IntrinsicOperation::Round
+                | IntrinsicOperation::Sin
+                | IntrinsicOperation::Cos
+                | IntrinsicOperation::Tan
+                | IntrinsicOperation::Asin
+                | IntrinsicOperation::Acos
+                | IntrinsicOperation::Atan
+                | IntrinsicOperation::Atan2
+                | IntrinsicOperation::Log
+                | IntrinsicOperation::Log2
+                | IntrinsicOperation::Log10
                 | IntrinsicOperation::DivideInt
                 | IntrinsicOperation::DivideFloat
                 | IntrinsicOperation::PowerInt
@@ -549,6 +646,18 @@ impl LoweringContext {
                         IntrinsicOperation::StringFromFloat => {
                             self.intrinsic_funcs.string_from_float
                         }
+                        IntrinsicOperation::StringNthByte => self.intrinsic_funcs.string_nth_byte,
+                        IntrinsicOperation::Round => self.intrinsic_funcs.round,
+                        IntrinsicOperation::Sin => self.intrinsic_funcs.sin,
+                        IntrinsicOperation::Cos => self.intrinsic_funcs.cos,
+                        IntrinsicOperation::Tan => self.intrinsic_funcs.tan,
+                        IntrinsicOperation::Asin => self.intrinsic_funcs.asin,
+                        IntrinsicOperation::Acos => self.intrinsic_funcs.acos,
+                        IntrinsicOperation::Atan => self.intrinsic_funcs.atan,
+                        IntrinsicOperation::Atan2 => self.intrinsic_funcs.atan2,
+                        IntrinsicOperation::Log => self.intrinsic_funcs.log,
+                        IntrinsicOperation::Log2 => self.intrinsic_funcs.log2,
+                        IntrinsicOperation::Log10 => self.intrinsic_funcs.log10,
                         IntrinsicOperation::DivideInt => self.intrinsic_funcs.divide_int,
                         IntrinsicOperation::DivideFloat => self.intrinsic_funcs.divide_float,
                         IntrinsicOperation::PowerInt => self.intrinsic_funcs.power_int,
