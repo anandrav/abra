@@ -51,8 +51,7 @@ Optionally install editor extensions:
 
 ## Documentation
 
-User guide and language
-reference: [https://anandrav.github.io/abra/about.html](https://anandrav.github.io/abra/about.html)
+User guide: [https://anandrav.github.io/abra/about.html](https://anandrav.github.io/abra/about.html)
 
 ## License
 
