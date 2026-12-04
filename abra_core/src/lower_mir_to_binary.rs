@@ -232,12 +232,14 @@ pub(crate) fn lower(
     program: mir::Program,
     mir_context: MirContext,
     output_path: &PathBuf,
+    release: bool,
 ) -> std::io::Result<()> {
     let isa = {
         let mut builder = settings::builder();
 
-        // disable optimizations so disassembly will more directly correlated to our Cranelift usage
-        builder.set("opt_level", "none").unwrap();
+        builder
+            .set("opt_level", if release { "speed" } else { "none" })
+            .unwrap();
 
         builder.enable("is_pic").unwrap();
 
@@ -315,6 +317,12 @@ pub(crate) fn lower(
     )?;
     let output = Command::new("rustc")
         .arg("--edition=2024")
+        .arg("-C")
+        .arg(if release {
+            "opt-level=3"
+        } else {
+            "opt-level=0"
+        })
         .arg("-C")
         .arg("panic=abort")
         .arg("-C")

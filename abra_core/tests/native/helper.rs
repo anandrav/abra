@@ -64,6 +64,7 @@ pub fn expect_exit_code(src: &str, val: u8) {
         "main.abra",
         MockFileProvider::single_file(src),
         &temp.path,
+        false,
     ));
     let status = match Command::new(&temp.path).status() {
         Ok(status) => status,
@@ -82,6 +83,7 @@ pub fn expect_output(src: &str, output: &str) {
         "main.abra",
         MockFileProvider::single_file(src),
         &temp.path,
+        false,
     ));
     let result = Command::new(&temp.path)
         .output()
@@ -102,6 +104,7 @@ pub fn expect_error(src: &str, error: &str) {
         "main.abra",
         MockFileProvider::single_file(src),
         &temp.path,
+        false,
     ));
     let result = Command::new(&temp.path)
         .output()

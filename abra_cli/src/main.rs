@@ -18,6 +18,7 @@ struct Args {
     check: bool,
     assembly: bool,
     native: bool,
+    release: bool,
     output: Option<String>,
     debug_log: bool,
     abra_program_args: Vec<String>,
@@ -33,6 +34,7 @@ impl Args {
         let mut check = false;
         let mut assembly = false;
         let mut native = false;
+        let mut release = false;
         let mut output = None;
         let mut debug_log = false;
         let mut abra_program_args = Vec::new();
@@ -54,6 +56,9 @@ impl Args {
                 }
                 Short('n') | Long("native") => {
                     native = true;
+                }
+                Long("release") => {
+                    release = true;
                 }
                 Short('o') | Long("output") => {
                     output = Some(parser.value()?.parse()?);
@@ -89,6 +94,7 @@ impl Args {
             check,
             assembly,
             native,
+            release,
             output,
             debug_log,
             abra_program_args,
@@ -126,6 +132,7 @@ fn print_help() {
     {cyan}--standard-modules <DIRECTORY>{reset}     Override the default standard modules directory
     {cyan}-a, --assembly{reset}                     Print the assembly for the Abra program
     {cyan}-n, --native{reset}                       Compile the program to a native executable
+    {cyan}--release{reset}                          Optimize native compilation for speed
     {cyan}-o, --output{reset}                       Specify output file for native executable
     {cyan}--debug-log{reset}                        Enable internal debug logging (debug builds only)"
     );
@@ -209,7 +216,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Some(s) => PathBuf::new().join(s),
             None => PathBuf::new().join(main_file_name).with_extension("out"),
         };
-        match abra_core::compile_to_native(main_file_name, file_provider, &output_file) {
+        match abra_core::compile_to_native(
+            main_file_name,
+            file_provider,
+            &output_file,
+            args.release,
+        ) {
             Ok(_) => return Ok(()),
             Err(err) => {
                 err.emit();
