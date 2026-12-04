@@ -273,9 +273,9 @@ impl Runtime {
             };
 
             if thread.can_run() {
-                thread.run_n_steps(1);
-                remaining_steps -= 1;
-                steps_run += 1;
+                let consumed = thread.run_n_steps(remaining_steps.min(100));
+                remaining_steps -= consumed;
+                steps_run += consumed;
                 skipped_threads = 0;
             } else {
                 skipped_threads += 1;
@@ -1603,16 +1603,18 @@ impl VmGreenThread {
         }
     }
 
-    pub fn run_n_steps(&mut self, mut steps: u32) {
+    /// Runs at most `steps` instructions and returns the number executed.
+    pub fn run_n_steps(&mut self, steps: u32) -> u32 {
         self.validate();
-        while steps > 0 {
+        let mut remaining_steps = steps;
+        while remaining_steps > 0 {
             self.maybe_gc();
+            remaining_steps -= 1;
             if !self.step() {
-                return;
+                break;
             }
-
-            steps -= 1;
         }
+        steps - remaining_steps
     }
 
     fn validate(&self) {
