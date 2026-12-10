@@ -409,6 +409,17 @@ exit(x)
 }
 
 #[test]
+fn void_assignment() {
+    let src = r#"
+var value = nil
+value = nil
+value = println('assigned')
+println(value)
+"#;
+    expect_output(src, "assigned\nnil\n");
+}
+
+#[test]
 fn while_assignment() {
     let src = r#"
 var value = 0

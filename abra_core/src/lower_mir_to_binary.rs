@@ -56,7 +56,7 @@ struct IntrinsicFuncs {
 pub struct FunctionContext<'a> {
     builder: FunctionBuilder<'a>,
 
-    variables: HashMap<AstNode, Variable>,
+    variables: HashMap<AstNode, Option<Variable>>,
     function_refs: HashMap<FuncId, ir::FuncRef>,
     data_refs: HashMap<DataId, ir::GlobalValue>,
     loop_blocks: Vec<(Block, Block)>,
@@ -416,13 +416,15 @@ impl LoweringContext {
         builder.switch_to_block(block);
 
         let mut function_context = FunctionContext::new(builder);
-        for (index, param) in func
-            .params
-            .iter()
-            .filter(|param| param.ty != Monotype::Void)
-            .enumerate()
-        {
-            let value = function_context.builder.block_params(block)[index];
+        let mut param_index = 0;
+        for param in &func.params {
+            let value = if param.ty == Monotype::Void {
+                None
+            } else {
+                let value = function_context.builder.block_params(block)[param_index];
+                param_index += 1;
+                Some(value)
+            };
             self.bind_variable(&param.pat, value, &mut function_context);
         }
         if let ControlFlow::Continue(value) = self.lower_expr(&func.body, &mut function_context) {
@@ -723,8 +725,7 @@ impl LoweringContext {
             }
             ExprKind::Variable(_) => {
                 let node = self.mir_context.resolution_map[&expr.id].clone();
-                let variable = func.variables[&node];
-                Some(func.builder.use_var(variable))
+                func.variables[&node].map(|variable| func.builder.use_var(variable))
             }
             ExprKind::FuncCall(func_id, args) => {
                 let mut values = Vec::new();
@@ -757,15 +758,19 @@ impl LoweringContext {
         ControlFlow::Continue(value)
     }
 
-    fn bind_variable(&mut self, pat: &mir::Pat, value: Value, func: &mut FunctionContext) {
+    fn bind_variable(&mut self, pat: &mir::Pat, value: Option<Value>, func: &mut FunctionContext) {
         match &pat.kind {
             PatKind::Binding(_) => {
                 let node = self.mir_context.resolution_map[&pat.id].clone();
-                let ty = func.builder.func.dfg.value_type(value);
-                let variable = func.builder.declare_var(ty);
-                func.builder.def_var(variable, value);
+                let variable = value.map(|value| {
+                    let ty = func.builder.func.dfg.value_type(value);
+                    let variable = func.builder.declare_var(ty);
+                    func.builder.def_var(variable, value);
+                    variable
+                });
                 func.variables.insert(node, variable);
             }
+            PatKind::Wildcard => {}
             _ => unimplemented!("{:#?}", pat.kind),
         }
     }
@@ -778,17 +783,17 @@ impl LoweringContext {
         let value = match &stmt.kind {
             StmtKind::Expr(e) => return self.lower_expr(e, func),
             StmtKind::Let(pat, expr) => {
-                if let Some(value) = self.lower_expr(expr, func)? {
-                    self.bind_variable(pat, value, func);
-                }
+                let value = self.lower_expr(expr, func)?;
+                self.bind_variable(pat, value, func);
                 None
             }
             StmtKind::Assign(lhs, rhs) => match &lhs.kind {
                 ExprKind::Variable(_) => {
-                    let value = self.lower_expr(rhs, func)?.unwrap();
+                    let value = self.lower_expr(rhs, func)?;
                     let node = self.mir_context.resolution_map[&lhs.id].clone();
-                    let variable = func.variables[&node];
-                    func.builder.def_var(variable, value);
+                    if let Some(variable) = func.variables[&node] {
+                        func.builder.def_var(variable, value.unwrap());
+                    }
                     None
                 }
                 _ => unimplemented!("{:#?}", lhs.kind),

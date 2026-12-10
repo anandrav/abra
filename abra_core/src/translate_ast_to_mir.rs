@@ -257,12 +257,8 @@ impl Translator {
 
         let kind = match &*expr.kind {
             ExprKind::Variable(s) => {
-                if self.get_ty(mono, expr.node()) == Some(Type::Void) {
-                    mir::ExprKind::Nil
-                } else {
-                    self.forward_name_resolution(expr.id, id, st);
-                    mir::ExprKind::Variable(s.clone())
-                }
+                self.forward_name_resolution(expr.id, id, st);
+                mir::ExprKind::Variable(s.clone())
             }
             ExprKind::Nil => mir::ExprKind::Nil,
             ExprKind::Int(n) => mir::ExprKind::Int(*n),
