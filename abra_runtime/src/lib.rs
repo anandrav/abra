@@ -17,6 +17,12 @@ fn fail(message: &str) -> ! {
     std::process::exit(1)
 }
 
+/// Reports integer overflow or underflow and exits with status 1.
+#[unsafe(no_mangle)]
+pub extern "C" fn integer_overflow() -> ! {
+    fail("error: integer overflow/underflow")
+}
+
 fn alloc_string(len: usize) -> *mut AbraString {
     let size = mem::size_of::<AbraString>()
         .checked_add(len)

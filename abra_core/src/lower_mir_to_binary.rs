@@ -28,6 +28,7 @@ pub struct LoweringContext {
 
 struct IntrinsicFuncs {
     exit: FuncId,
+    integer_overflow: FuncId,
     print_string: FuncId,
     panic_string: FuncId,
     concat_strings: FuncId,
@@ -99,6 +100,11 @@ fn declare_intrinsic_funcs(module: &mut ObjectModule) -> IntrinsicFuncs {
             .declare_function("exit", Linkage::Import, &sig)
             .unwrap()
     };
+
+    let void_sig = module.make_signature();
+    let integer_overflow = module
+        .declare_function("integer_overflow", Linkage::Import, &void_sig)
+        .unwrap();
 
     let mut string_sig = module.make_signature();
     string_sig.params.push(AbiParam::new(pointer));
@@ -173,6 +179,7 @@ fn declare_intrinsic_funcs(module: &mut ObjectModule) -> IntrinsicFuncs {
 
     IntrinsicFuncs {
         exit,
+        integer_overflow,
         print_string,
         panic_string,
         concat_strings,
@@ -597,20 +604,45 @@ impl LoweringContext {
                 }
                 IntrinsicOperation::AddInt
                 | IntrinsicOperation::SubtractInt
-                | IntrinsicOperation::MultiplyInt
-                | IntrinsicOperation::BitXor
+                | IntrinsicOperation::MultiplyInt => {
+                    let left = self.lower_expr(&args[0], func)?.unwrap();
+                    let right = self.lower_expr(&args[1], func)?.unwrap();
+                    let (value, overflow) = match op {
+                        IntrinsicOperation::AddInt => func.builder.ins().sadd_overflow(left, right),
+                        IntrinsicOperation::SubtractInt => {
+                            func.builder.ins().ssub_overflow(left, right)
+                        }
+                        IntrinsicOperation::MultiplyInt => {
+                            func.builder.ins().smul_overflow(left, right)
+                        }
+                        _ => unreachable!(),
+                    };
+                    let overflow_block = func.builder.create_block();
+                    let continue_block = func.builder.create_block();
+                    func.builder.set_cold_block(overflow_block);
+                    func.builder
+                        .ins()
+                        .brif(overflow, overflow_block, &[], continue_block, &[]);
+
+                    func.builder.switch_to_block(overflow_block);
+                    func.builder.seal_block(overflow_block);
+                    let callee =
+                        func.function_ref(self.intrinsic_funcs.integer_overflow, &mut self.module);
+                    func.builder.ins().call(callee, &[]);
+                    func.builder.ins().trap(ir::TrapCode::unwrap_user(1));
+
+                    func.builder.switch_to_block(continue_block);
+                    func.builder.seal_block(continue_block);
+                    Some(value)
+                }
+                IntrinsicOperation::BitXor
                 | IntrinsicOperation::WrappingAdd
                 | IntrinsicOperation::WrappingMul => {
                     let left = self.lower_expr(&args[0], func)?.unwrap();
                     let right = self.lower_expr(&args[1], func)?.unwrap();
                     Some(match op {
-                        IntrinsicOperation::AddInt | IntrinsicOperation::WrappingAdd => {
-                            func.builder.ins().iadd(left, right)
-                        }
-                        IntrinsicOperation::SubtractInt => func.builder.ins().isub(left, right),
-                        IntrinsicOperation::MultiplyInt | IntrinsicOperation::WrappingMul => {
-                            func.builder.ins().imul(left, right)
-                        }
+                        IntrinsicOperation::WrappingAdd => func.builder.ins().iadd(left, right),
+                        IntrinsicOperation::WrappingMul => func.builder.ins().imul(left, right),
                         IntrinsicOperation::BitXor => func.builder.ins().bxor(left, right),
                         _ => unreachable!(),
                     })

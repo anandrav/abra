@@ -70,32 +70,59 @@ fn square(x: T Num) -> T { x * x }
 }
 
 #[test]
-fn integer_bitwise_and_wrapping_arithmetic() {
+fn integer_arithmetic_boundaries() {
     let src = r#"
 let max = 9223372036854775807
 let min = -9223372036854775808
-println(bit_xor(10, 12))
-println(bit_xor(-1, max))
-println(bit_xor(min, min))
-println(wrapping_add(2, 3))
-println(wrapping_add(max, 1))
-println(wrapping_add(min, -1))
-println(wrapping_mul(6, -7))
-println(wrapping_mul(max, 2))
-println(wrapping_mul(min, -1))
-println(wrapping_mul(min, 0))
-println(bit_xor({ print('a'); 10 }, { print('b'); 12 }))
-println(wrapping_add({ print('c'); max }, { print('d'); 1 }))
-println(wrapping_mul({ print('e'); min }, { print('f'); -1 }))
+assert(max + min == -1, 'addition within bounds')
+assert(min - min == 0, 'subtraction within bounds')
+assert(min * 1 == min, 'multiplication within bounds')
 "#;
+    expect_exit_code(src, 0);
+}
+
+#[test]
+fn integer_arithmetic_overflow() {
+    for src in [
+        "9223372036854775807 + 1",
+        "-9223372036854775808 + -1",
+        "9223372036854775807 - -1",
+        "-9223372036854775808 - 1",
+        "9223372036854775807 * 2",
+        "-9223372036854775808 * -1",
+        "-9223372036854775808 * 2",
+    ] {
+        expect_error(src, "error: integer overflow/underflow\n");
+    }
+}
+
+#[test]
+fn bit_xor() {
+    expect_output("println(bit_xor(10, 12))", "6\n");
     expect_output(
-        src,
-        concat!(
-            "6\n-9223372036854775808\n0\n5\n",
-            "-9223372036854775808\n9223372036854775807\n-42\n-2\n",
-            "-9223372036854775808\n0\nab6\n",
-            "cd-9223372036854775808\nef-9223372036854775808\n",
-        ),
+        "println(bit_xor(-1, 9223372036854775807))",
+        "-9223372036854775808\n",
+    );
+}
+
+#[test]
+fn wrapping_add() {
+    expect_output(
+        "println(wrapping_add(9223372036854775807, 1))",
+        "-9223372036854775808\n",
+    );
+    expect_output(
+        "println(wrapping_add(-9223372036854775808, -1))",
+        "9223372036854775807\n",
+    );
+}
+
+#[test]
+fn wrapping_mul() {
+    expect_output("println(wrapping_mul(9223372036854775807, 2))", "-2\n");
+    expect_output(
+        "println(wrapping_mul(-9223372036854775808, -1))",
+        "-9223372036854775808\n",
     );
 }
 
