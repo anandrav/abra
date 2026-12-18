@@ -597,13 +597,21 @@ impl LoweringContext {
                 }
                 IntrinsicOperation::AddInt
                 | IntrinsicOperation::SubtractInt
-                | IntrinsicOperation::MultiplyInt => {
+                | IntrinsicOperation::MultiplyInt
+                | IntrinsicOperation::BitXor
+                | IntrinsicOperation::WrappingAdd
+                | IntrinsicOperation::WrappingMul => {
                     let left = self.lower_expr(&args[0], func)?.unwrap();
                     let right = self.lower_expr(&args[1], func)?.unwrap();
                     Some(match op {
-                        IntrinsicOperation::AddInt => func.builder.ins().iadd(left, right),
+                        IntrinsicOperation::AddInt | IntrinsicOperation::WrappingAdd => {
+                            func.builder.ins().iadd(left, right)
+                        }
                         IntrinsicOperation::SubtractInt => func.builder.ins().isub(left, right),
-                        IntrinsicOperation::MultiplyInt => func.builder.ins().imul(left, right),
+                        IntrinsicOperation::MultiplyInt | IntrinsicOperation::WrappingMul => {
+                            func.builder.ins().imul(left, right)
+                        }
+                        IntrinsicOperation::BitXor => func.builder.ins().bxor(left, right),
                         _ => unreachable!(),
                     })
                 }
