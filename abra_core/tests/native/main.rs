@@ -28,6 +28,16 @@ exit(1)
 }
 
 #[test]
+fn assert_failure() {
+    let src = r#"
+assert(true, 'must succeed')
+assert(false, 'native panic')
+exit(0)
+"#;
+    expect_error(src, "panic: `assertion failed: native panic`\n");
+}
+
+#[test]
 fn addition() {
     let src = r#"
 exit(2 + 2)

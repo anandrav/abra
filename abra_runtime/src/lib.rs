@@ -55,6 +55,15 @@ pub unsafe extern "C" fn print_string(string: *const AbraString) {
     }
 }
 
+/// Reports a panic message and exits with status 1.
+/// # Safety
+/// Argument must be a valid Abra string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn panic_string(string: *const AbraString) -> ! {
+    let bytes = unsafe { string_bytes(string) };
+    fail(&format!("panic: `{}`", String::from_utf8_lossy(bytes)))
+}
+
 /// # Safety
 /// Both arguments must be valid Abra strings
 #[unsafe(no_mangle)]

@@ -29,6 +29,7 @@ pub struct LoweringContext {
 struct IntrinsicFuncs {
     exit: FuncId,
     print_string: FuncId,
+    panic_string: FuncId,
     concat_strings: FuncId,
     compare_strings: FuncId,
     string_from_int: FuncId,
@@ -99,13 +100,14 @@ fn declare_intrinsic_funcs(module: &mut ObjectModule) -> IntrinsicFuncs {
             .unwrap()
     };
 
-    let print_string = {
-        let mut sig = module.make_signature();
-        sig.params.push(AbiParam::new(pointer));
-        module
-            .declare_function("print_string", Linkage::Import, &sig)
-            .unwrap()
-    };
+    let mut string_sig = module.make_signature();
+    string_sig.params.push(AbiParam::new(pointer));
+    let print_string = module
+        .declare_function("print_string", Linkage::Import, &string_sig)
+        .unwrap();
+    let panic_string = module
+        .declare_function("panic_string", Linkage::Import, &string_sig)
+        .unwrap();
 
     let concat_strings = {
         let mut sig = module.make_signature();
@@ -172,6 +174,7 @@ fn declare_intrinsic_funcs(module: &mut ObjectModule) -> IntrinsicFuncs {
     IntrinsicFuncs {
         exit,
         print_string,
+        panic_string,
         concat_strings,
         compare_strings,
         string_from_int,
@@ -700,6 +703,14 @@ impl LoweringContext {
                         func.function_ref(self.intrinsic_funcs.print_string, &mut self.module);
                     func.builder.ins().call(print_ref, &[arg]);
                     None
+                }
+                IntrinsicOperation::Panic => {
+                    let arg = self.lower_expr(&args[0], func)?.unwrap();
+                    let panic_ref =
+                        func.function_ref(self.intrinsic_funcs.panic_string, &mut self.module);
+                    func.builder.ins().call(panic_ref, &[arg]);
+                    func.builder.ins().trap(ir::TrapCode::unwrap_user(1));
+                    return ControlFlow::Break(());
                 }
                 IntrinsicOperation::Exit => {
                     let arg = self.lower_expr(&args[0], func)?.unwrap();
