@@ -119,6 +119,21 @@ println(value + 1)
     ));
 }
 
+// #[test]
+// fn never_annotated_function() {
+//     let src = r#"
+// fn panic_without_msg() -> never {
+//     panic('')
+// }
+//
+// panic_without_msg()
+// "#;
+//     unwrap_or_panic(compile_bytecode(
+//         "main.abra",
+//         MockFileProvider::single_file(src),
+//     ));
+// }
+
 // NEGATIVE TESTS
 // Typechecking should catch an error.
 
