@@ -95,6 +95,30 @@ p.age
     ));
 }
 
+#[test]
+fn if_else_never_unannotated() {
+    let src = r#"
+let value = if false { exit(1) } else { 9 }
+println(value + 1)
+"#;
+    unwrap_or_panic(compile_bytecode(
+        "main.abra",
+        MockFileProvider::single_file(src),
+    ));
+}
+
+#[test]
+fn if_else_never_annotated() {
+    let src = r#"
+let value = if false { exit(1) } else { 9 }
+println(value + 1)
+"#;
+    unwrap_or_panic(compile_bytecode(
+        "main.abra",
+        MockFileProvider::single_file(src),
+    ));
+}
+
 // NEGATIVE TESTS
 // Typechecking should catch an error.
 

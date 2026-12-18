@@ -148,6 +148,14 @@ impl TypeVarData {
         first
     }
 
+    fn is_weak_never(&self) -> bool {
+        !self.locked && self.types.len() == 1 && self.types.contains_key(&TypeKey::Never)
+    }
+
+    fn clear(&mut self) {
+        *self = Self::new();
+    }
+
     fn extend(&mut self, t_other: PotentialType) {
         let key = t_other.key();
 
@@ -1465,8 +1473,6 @@ pub(crate) fn constrain_because(
                 }
                 d.extend(potential_ty);
             });
-
-            TypeVar::merge_iface_constraints(tyvar1, tyvar2);
         }
         (true, false) => {
             constrain_because(ctx, tyvar2, tyvar1, constraint_reason);
