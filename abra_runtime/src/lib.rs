@@ -61,6 +61,18 @@ pub unsafe extern "C" fn print_string(string: *const AbraString) {
     }
 }
 
+/// Writes an Abra string to stderr and flushes it.
+/// # Safety
+/// Argument must be a valid Abra string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn eprint_string(string: *const AbraString) {
+    let bytes = unsafe { string_bytes(string) };
+    let mut stderr = io::stderr().lock();
+    if let Err(error) = stderr.write_all(bytes).and_then(|_| stderr.flush()) {
+        fail(&format!("Could not write to stderr: {error}"));
+    }
+}
+
 /// Reports a panic message and exits with status 1.
 /// # Safety
 /// Argument must be a valid Abra string.

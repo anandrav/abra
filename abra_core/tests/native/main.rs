@@ -5,7 +5,7 @@
 mod helper;
 
 use crate::helper::unwrap_or_panic;
-use crate::helper::{expect_error, expect_exit_code, expect_output};
+use crate::helper::{expect_error, expect_exit_code, expect_output, expect_output_streams};
 use abra_core::MockFileProvider;
 use abra_core::compile_bytecode;
 use abra_core::vm::Runtime;
@@ -35,6 +35,16 @@ assert(false, 'native panic')
 exit(0)
 "#;
     expect_error(src, "panic: `assertion failed: native panic`\n");
+}
+
+#[test]
+fn stderr_output() {
+    let src = r#"
+println('stdout')
+eprint('error: ')
+eprintln('details')
+"#;
+    expect_output_streams(src, "stdout\n", "error: details\n");
 }
 
 #[test]

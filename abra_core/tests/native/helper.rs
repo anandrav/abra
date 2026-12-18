@@ -78,6 +78,11 @@ pub fn expect_exit_code(src: &str, val: u8) {
 }
 
 pub fn expect_output(src: &str, output: &str) {
+    expect_output_streams(src, output, "");
+}
+
+/// Checks both output streams of a successful native program.
+pub fn expect_output_streams(src: &str, stdout: &str, stderr: &str) {
     let temp = TempFile::new();
     unwrap_or_panic(compile_to_native(
         "main.abra",
@@ -94,8 +99,10 @@ pub fn expect_output(src: &str, output: &str) {
         result.status,
         String::from_utf8_lossy(&result.stderr),
     );
-    let stdout = String::from_utf8(result.stdout).expect("stdout is not valid UTF-8");
-    assert_eq!(stdout, output);
+    let actual_stdout = String::from_utf8(result.stdout).expect("stdout is not valid UTF-8");
+    let actual_stderr = String::from_utf8(result.stderr).expect("stderr is not valid UTF-8");
+    assert_eq!(actual_stdout, stdout);
+    assert_eq!(actual_stderr, stderr);
 }
 
 pub fn expect_error(src: &str, error: &str) {

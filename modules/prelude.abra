@@ -1,7 +1,4 @@
 #host
-fn eprint_string(s: string) -> void
-
-#host
 fn get_args() -> array<string>
 
 interface Num {

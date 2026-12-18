@@ -30,6 +30,7 @@ struct IntrinsicFuncs {
     exit: FuncId,
     integer_overflow: FuncId,
     print_string: FuncId,
+    eprint_string: FuncId,
     panic_string: FuncId,
     concat_strings: FuncId,
     compare_strings: FuncId,
@@ -111,6 +112,9 @@ fn declare_intrinsic_funcs(module: &mut ObjectModule) -> IntrinsicFuncs {
     let print_string = module
         .declare_function("print_string", Linkage::Import, &string_sig)
         .unwrap();
+    let eprint_string = module
+        .declare_function("eprint_string", Linkage::Import, &string_sig)
+        .unwrap();
     let panic_string = module
         .declare_function("panic_string", Linkage::Import, &string_sig)
         .unwrap();
@@ -181,6 +185,7 @@ fn declare_intrinsic_funcs(module: &mut ObjectModule) -> IntrinsicFuncs {
         exit,
         integer_overflow,
         print_string,
+        eprint_string,
         panic_string,
         concat_strings,
         compare_strings,
@@ -737,10 +742,14 @@ impl LoweringContext {
                     let call = func.builder.ins().call(callee, &values);
                     Some(func.builder.inst_results(call)[0])
                 }
-                IntrinsicOperation::PrintString => {
+                IntrinsicOperation::PrintString | IntrinsicOperation::EprintString => {
                     let arg = self.lower_expr(&args[0], func)?.unwrap();
-                    let print_ref =
-                        func.function_ref(self.intrinsic_funcs.print_string, &mut self.module);
+                    let id = match op {
+                        IntrinsicOperation::PrintString => self.intrinsic_funcs.print_string,
+                        IntrinsicOperation::EprintString => self.intrinsic_funcs.eprint_string,
+                        _ => unreachable!(),
+                    };
+                    let print_ref = func.function_ref(id, &mut self.module);
                     func.builder.ins().call(print_ref, &[arg]);
                     None
                 }

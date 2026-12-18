@@ -161,6 +161,7 @@ pub enum Instr {
     Stop, // used when returning from main function
     HostFunc(u16),
     PrintString,
+    EprintString,
     Panic,
     Exit,
     SpawnTask(u16, Label),
@@ -464,6 +465,7 @@ impl Display for Instr {
             Instr::StringFromFloat(dest, reg) => write!(f, "string_from_float {dest} {reg}"),
             Instr::HostFunc(n) => write!(f, "call_host {n}"),
             Instr::PrintString => write!(f, "print_string"),
+            Instr::EprintString => write!(f, "eprint_string"),
         }
     }
 }
@@ -791,6 +793,7 @@ fn instr_to_vminstr(
         Instr::StringFromFloat(dest, reg) => VmInstr::StringFromFloat(dest.encode(), reg.encode()),
         Instr::HostFunc(n) => VmInstr::HostFunc(*n),
         Instr::PrintString => VmInstr::PrintString,
+        Instr::EprintString => VmInstr::EprintString,
     }
 }
 

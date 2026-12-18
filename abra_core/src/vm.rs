@@ -860,6 +860,7 @@ pub enum Instr {
     Stop, // used when returning from main function
     HostFunc(u16),
     PrintString,
+    EprintString,
     Panic,
     Exit,
     SpawnTask(u16, ProgramCounter),
@@ -2444,6 +2445,11 @@ impl VmGreenThread {
                 let s = self.pop().view_string(self);
                 print!("{s}");
                 io::stdout().flush().unwrap();
+            }
+            Instr::EprintString => {
+                let s = self.pop().view_string(self);
+                eprint!("{s}");
+                io::stderr().flush().unwrap();
             }
             Instr::CallForeign(_func_id) => {
                 if cfg!(not(feature = "ffi")) {

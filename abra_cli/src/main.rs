@@ -3,7 +3,6 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 use abra_core::FileData;
 use abra_core::OsFileProvider;
-use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::exit;
 
@@ -252,11 +251,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let host_func_args: HostFunctionArgs =
                             HostFunctionArgs::from_vm(&mut *thread, pending_host_func);
                         match host_func_args {
-                            HostFunctionArgs::EprintString(s) => {
-                                eprint!("{s}");
-                                io::stderr().flush().unwrap();
-                                HostFunctionRet::EprintString.into_vm(&mut *thread);
-                            }
                             HostFunctionArgs::GetArgs => {
                                 HostFunctionRet::GetArgs(args.abra_program_args.clone())
                                     .into_vm(&mut *thread);

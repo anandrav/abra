@@ -159,4 +159,4 @@ The Abra runtime loads the `cdylib` declared by `abra_foreign_module.txt` the fi
 
 ## Host functions
 
-There's a related attribute, `#host`, for functions provided directly by the runtime that's running your Abra program (rather than loaded from a `cdylib`). The prelude uses this for `eprint_string` and `get_args`. `print_string` is an intrinsic that writes directly to stdout. Stdin reading is provided by `core/io` through an ordinary `#foreign` call. Most users never need to write `#host` functions. They're a hook for programs that embed the Abra VM as a library and want to expose their own callbacks.
+There's a related attribute, `#host`, for functions provided directly by the runtime that's running your Abra program (rather than loaded from a `cdylib`). The prelude uses this for `get_args`. `print_string` and `eprint_string` are intrinsics that write directly to stdout and stderr, respectively. Stdin reading is provided by `core/io` through an ordinary `#foreign` call. Most users never need to write `#host` functions. They're a hook for programs that embed the Abra VM as a library and want to expose their own callbacks.

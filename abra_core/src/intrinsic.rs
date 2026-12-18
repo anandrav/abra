@@ -81,6 +81,7 @@ pub enum IntrinsicOperation {
     StringNthByte,
     StringCountBytes,
     PrintString,
+    EprintString,
 
     ArrayGet,
     ArraySet,
@@ -238,11 +239,13 @@ impl IntrinsicOperation {
                 TypeVar::make_int(reason.clone()),
                 reason.clone(),
             ),
-            IntrinsicOperation::PrintString => TypeVar::make_func(
-                vec![TypeVar::make_string(reason.clone())],
-                TypeVar::make_void(reason.clone()),
-                reason.clone(),
-            ),
+            IntrinsicOperation::PrintString | IntrinsicOperation::EprintString => {
+                TypeVar::make_func(
+                    vec![TypeVar::make_string(reason.clone())],
+                    TypeVar::make_void(reason.clone()),
+                    reason.clone(),
+                )
+            }
 
             IntrinsicOperation::ArrayGet => {
                 let a = TypeVar::make_poly(

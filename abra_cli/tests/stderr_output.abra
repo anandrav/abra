@@ -1,0 +1,3 @@
+println('stdout')
+eprint('error: ')
+eprintln('details')

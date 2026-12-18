@@ -1583,7 +1583,7 @@ impl Translator {
             IntrinsicOperation::ConcatStrings => 2,
             IntrinsicOperation::StringNthByte => 2,
             IntrinsicOperation::StringCountBytes => 1,
-            IntrinsicOperation::PrintString => 1,
+            IntrinsicOperation::PrintString | IntrinsicOperation::EprintString => 1,
             IntrinsicOperation::ArrayGet => 2,
             IntrinsicOperation::ArraySet => {
                 // TODO: code duplication, see inlining of array.push()
@@ -1781,6 +1781,9 @@ impl Translator {
             }
             IntrinsicOperation::PrintString => {
                 self.emit(st, Instr::PrintString);
+            }
+            IntrinsicOperation::EprintString => {
+                self.emit(st, Instr::EprintString);
             }
             IntrinsicOperation::ArrayGet => {
                 self.emit(st, Instr::GetIndex(Reg::Top, Reg::Top));

@@ -15,3 +15,14 @@ fn test_cli_output() {
     assert!(output.status.success());
     assert_eq!(stdout_str, "hello world\n");
 }
+
+#[test]
+fn stderr_output() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_abra"))
+        .arg("tests/stderr_output.abra")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"stdout\n");
+    assert_eq!(output.stderr, b"error: details\n");
+}
