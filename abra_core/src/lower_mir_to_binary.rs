@@ -457,6 +457,24 @@ impl LoweringContext {
         function_context.builder.finalize(config);
     }
 
+    fn check_integer_overflow(&mut self, overflow: Value, func: &mut FunctionContext) {
+        let overflow_block = func.builder.create_block();
+        let continue_block = func.builder.create_block();
+        func.builder.set_cold_block(overflow_block);
+        func.builder
+            .ins()
+            .brif(overflow, overflow_block, &[], continue_block, &[]);
+
+        func.builder.switch_to_block(overflow_block);
+        func.builder.seal_block(overflow_block);
+        let callee = func.function_ref(self.intrinsic_funcs.integer_overflow, &mut self.module);
+        func.builder.ins().call(callee, &[]);
+        func.builder.ins().trap(ir::TrapCode::unwrap_user(1));
+
+        func.builder.switch_to_block(continue_block);
+        func.builder.seal_block(continue_block);
+    }
+
     fn lower_expr(
         &mut self,
         expr: &Expr,
@@ -622,22 +640,7 @@ impl LoweringContext {
                         }
                         _ => unreachable!(),
                     };
-                    let overflow_block = func.builder.create_block();
-                    let continue_block = func.builder.create_block();
-                    func.builder.set_cold_block(overflow_block);
-                    func.builder
-                        .ins()
-                        .brif(overflow, overflow_block, &[], continue_block, &[]);
-
-                    func.builder.switch_to_block(overflow_block);
-                    func.builder.seal_block(overflow_block);
-                    let callee =
-                        func.function_ref(self.intrinsic_funcs.integer_overflow, &mut self.module);
-                    func.builder.ins().call(callee, &[]);
-                    func.builder.ins().trap(ir::TrapCode::unwrap_user(1));
-
-                    func.builder.switch_to_block(continue_block);
-                    func.builder.seal_block(continue_block);
+                    self.check_integer_overflow(overflow, func);
                     Some(value)
                 }
                 IntrinsicOperation::BitXor
@@ -778,7 +781,10 @@ impl LoweringContext {
                         if func.builder.func.dfg.value_type(value) == types::F64 {
                             Some(func.builder.ins().fneg(value))
                         } else {
-                            Some(func.builder.ins().ineg(value))
+                            let zero = func.builder.ins().iconst(types::I64, 0);
+                            let (value, overflow) = func.builder.ins().ssub_overflow(zero, value);
+                            self.check_integer_overflow(overflow, func);
+                            Some(value)
                         }
                     }
                     PrefixOp::Not => Some(func.builder.ins().icmp_imm_s(IntCC::Equal, value, 0)),

@@ -107,6 +107,15 @@ fn integer_arithmetic_overflow() {
 }
 
 #[test]
+fn integer_negation_overflow() {
+    let src = r#"
+let min = -9223372036854775808
+-min
+"#;
+    expect_error(src, "error: integer overflow/underflow\n");
+}
+
+#[test]
 fn bit_xor() {
     expect_output("println(bit_xor(10, 12))", "6\n");
     expect_output(
