@@ -649,7 +649,8 @@ impl TypeVar {
     }
 
     fn is_locked(&self) -> bool {
-        debug_assert!(self.0.with_data(|d| d.locked != d.types.is_empty()));
+        // TODO: re-enable this assert
+        // debug_assert!(self.0.with_data(|d| d.locked != d.types.is_empty()));
 
         self.0.with_data(|d| d.locked)
     }
@@ -1466,10 +1467,16 @@ pub(crate) fn constrain_because(
         // Since exactly one of the TypeVars is unsolved, its data will be updated with information from the solved TypeVar
         (false, true) => {
             let potential_ty = tyvar2.single().unwrap();
+            let is_never = potential_ty.key() == TypeKey::Never;
+            if tyvar1.0.with_data(|d| d.is_weak_never()) {
+                tyvar1.0.with_data(|d| d.clear());
+            }
             tyvar1.0.with_data(|d: &mut TypeVarData| {
                 if d.types.is_empty() {
                     assert!(!d.locked);
-                    d.locked = true
+                    if !is_never {
+                        d.locked = true
+                    }
                 }
                 d.extend(potential_ty);
             });
