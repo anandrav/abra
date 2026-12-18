@@ -397,6 +397,15 @@ exit(x)
 }
 
 #[test]
+fn if_else_with_exit_branch() {
+    let src = r#"
+let value = if false { exit(1) } else { 9 }
+println(value)
+"#;
+    expect_output(src, "9\n");
+}
+
+#[test]
 fn if_assignment() {
     let src = r#"
 var x = 0

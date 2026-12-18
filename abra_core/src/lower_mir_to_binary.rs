@@ -706,7 +706,8 @@ impl LoweringContext {
                     let converted_arg = func.builder.ins().ireduce(types::I32, arg);
                     let exit_ref = func.function_ref(self.intrinsic_funcs.exit, &mut self.module);
                     func.builder.ins().call(exit_ref, &[converted_arg]);
-                    None
+                    func.builder.ins().trap(ir::TrapCode::unwrap_user(1));
+                    return ControlFlow::Break(());
                 }
                 _ => unimplemented!("{:#?}", expr.kind),
             },
