@@ -22,9 +22,9 @@ libloading = { version = "0.9.1", optional = true }
 strum = { version = "0.28.0", features = ["derive"] }
 strum_macros = "0.28.0"
 utils = { workspace = true }
-cranelift = "0.138.0"
-cranelift-module = "0.138.0"
-cranelift-object = "0.138.0"
+cranelift = "0.138.2"
+cranelift-module = "0.138.2"
+cranelift-object = "0.138.2"
 target-lexicon = "0.13.6"
 tempfile = "3"
 
