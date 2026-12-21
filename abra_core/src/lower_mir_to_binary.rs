@@ -34,6 +34,61 @@ struct FunctionDeclaration {
     parameter_ranges: Vec<Range<usize>>,
 }
 
+struct ValueSeq<T = Vec<Value>> {
+    values: T,
+}
+
+impl<T> ValueSeq<T> {
+    fn new(values: T) -> Self {
+        Self { values }
+    }
+}
+
+impl<T> From<T> for ValueSeq<T> {
+    fn from(values: T) -> Self {
+        Self::new(values)
+    }
+}
+
+impl ValueSeq {
+    fn none() -> Self {
+        Self::new(Vec::new())
+    }
+}
+
+impl<T: AsRef<[Value]>> ValueSeq<T> {
+    fn as_slice(&self) -> &[Value] {
+        self.values.as_ref()
+    }
+
+    fn slice(&self, range: Range<usize>) -> ValueSeq<&[Value]> {
+        (&self.as_slice()[range]).into()
+    }
+
+    fn len(&self) -> usize {
+        self.as_slice().len()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.as_slice().is_empty()
+    }
+
+    fn iter(&self) -> std::slice::Iter<'_, Value> {
+        self.as_slice().iter()
+    }
+
+    fn single(&self) -> Value {
+        assert_eq!(self.len(), 1, "expected a single native value component");
+        self.as_slice()[0]
+    }
+}
+
+impl FromIterator<Value> for ValueSeq {
+    fn from_iter<T: IntoIterator<Item = Value>>(values: T) -> Self {
+        Self::new(values.into_iter().collect())
+    }
+}
+
 struct IntrinsicFuncs {
     alloc_aggregate: FuncId,
     array_new: FuncId,
@@ -107,7 +162,7 @@ impl<'a> FunctionContext<'a> {
             .or_insert_with(|| module.declare_data_in_func(data_id, self.builder.func))
     }
 
-    fn emit_return(&mut self, values: &[Value]) {
+    fn emit_return(&mut self, values: &ValueSeq) {
         if let Some(pointer) = self.return_area {
             for (index, &value) in values.iter().enumerate() {
                 self.builder.ins().store(
@@ -120,7 +175,7 @@ impl<'a> FunctionContext<'a> {
             }
             self.builder.ins().return_(&[]);
         } else {
-            self.builder.ins().return_(values);
+            self.builder.ins().return_(values.as_slice());
         }
     }
 }
@@ -521,14 +576,16 @@ impl LoweringContext {
         for (param_index, param) in func.params.iter().enumerate() {
             let range =
                 self.function_declarations[function_index].parameter_ranges[param_index].clone();
-            let values = function_context.builder.block_params(entry_block)[range].to_vec();
+            let values: ValueSeq = function_context.builder.block_params(entry_block)[range]
+                .to_vec()
+                .into();
             self.bind_variable(&param.pat, &values, &mut function_context);
         }
         if let ControlFlow::Continue(mut values) =
             self.lower_expr(&func.body, &mut function_context)
         {
             if func.ret_ty == Monotype::Void {
-                values.clear();
+                values = ValueSeq::none();
             }
             function_context.emit_return(&values);
         }
@@ -569,7 +626,7 @@ impl LoweringContext {
         offset: usize,
         types: &[ir::Type],
         func: &mut FunctionContext,
-    ) -> Vec<Value> {
+    ) -> ValueSeq {
         types
             .iter()
             .enumerate()
@@ -588,7 +645,7 @@ impl LoweringContext {
         &self,
         pointer: Value,
         offset: usize,
-        values: &[Value],
+        values: &ValueSeq,
         func: &mut FunctionContext,
     ) {
         for (index, &value) in values.iter().enumerate() {
@@ -625,17 +682,13 @@ impl LoweringContext {
         index: Value,
         ty: &Monotype,
         func: &mut FunctionContext,
-    ) -> Vec<Value> {
+    ) -> ValueSeq {
         let types = self.lower_types(ty);
         let pointer = self.emit_array_element_pointer(array, index, types.len(), func);
         self.load_components(pointer, 0, &types, func)
     }
 
-    fn lower_expr(
-        &mut self,
-        expr: &Expr,
-        func: &mut FunctionContext,
-    ) -> ControlFlow<(), Vec<Value>> {
+    fn lower_expr(&mut self, expr: &Expr, func: &mut FunctionContext) -> ControlFlow<(), ValueSeq> {
         let value = match &expr.kind {
             ExprKind::Nil => None,
             ExprKind::Int(n) => Some(func.builder.ins().iconst(types::I64, *n)),
@@ -663,7 +716,7 @@ impl LoweringContext {
                 )
             }
             ExprKind::IfElse(cond, tbranch, ebranch) => {
-                let cond = self.lower_expr(cond, func)?[0];
+                let cond = self.lower_expr(cond, func)?.single();
                 let then_block = func.builder.create_block();
                 let else_block = func.builder.create_block();
                 let merge_block = func.builder.create_block();
@@ -678,7 +731,7 @@ impl LoweringContext {
                     if ebranch.is_some() {
                         values
                     } else {
-                        Vec::new()
+                        ValueSeq::none()
                     }
                 });
                 if let ControlFlow::Continue(values) = &then_result {
@@ -690,7 +743,7 @@ impl LoweringContext {
                 func.builder.seal_block(else_block);
                 let else_result = match ebranch {
                     Some(branch) => self.lower_stmt(branch, func),
-                    None => ControlFlow::Continue(Vec::new()),
+                    None => ControlFlow::Continue(ValueSeq::none()),
                 };
                 if let ControlFlow::Continue(values) = &else_result {
                     let args: Vec<_> = values.iter().copied().map(ir::BlockArg::from).collect();
@@ -720,9 +773,9 @@ impl LoweringContext {
             ExprKind::Tuple(elems) => {
                 let mut values = Vec::new();
                 for elem in elems {
-                    values.extend(self.lower_expr(elem, func)?);
+                    values.extend(self.lower_expr(elem, func)?.iter().copied());
                 }
-                return ControlFlow::Continue(values);
+                return ControlFlow::Continue(values.into());
             }
             ExprKind::Array {
                 elements: elems,
@@ -731,7 +784,7 @@ impl LoweringContext {
                 let components = self.lower_types(element_ty).len();
                 let mut values = Vec::new();
                 for elem in elems {
-                    values.extend(self.lower_expr(elem, func)?);
+                    values.extend(self.lower_expr(elem, func)?.iter().copied());
                 }
                 let len = func
                     .builder
@@ -744,6 +797,7 @@ impl LoweringContext {
                 let callee = func.function_ref(self.intrinsic_funcs.array_new, &mut self.module);
                 let call = func.builder.ins().call(callee, &[len, components]);
                 let array = func.builder.inst_results(call)[0];
+                let values: ValueSeq = values.into();
                 if !values.is_empty() {
                     let callee =
                         func.function_ref(self.intrinsic_funcs.array_data, &mut self.module);
@@ -758,8 +812,8 @@ impl LoweringContext {
                 index,
                 element_ty,
             } => {
-                let array = self.lower_expr(array, func)?[0];
-                let index = self.lower_expr(index, func)?[0];
+                let array = self.lower_expr(array, func)?.single();
+                let index = self.lower_expr(index, func)?.single();
                 return ControlFlow::Continue(
                     self.emit_load_array_element(array, index, element_ty, func),
                 );
@@ -767,7 +821,7 @@ impl LoweringContext {
             ExprKind::Struct(fields) | ExprKind::EnumVariant { fields, .. } => {
                 let mut values = Vec::new();
                 for field in fields {
-                    values.extend(self.lower_expr(field, func)?);
+                    values.extend(self.lower_expr(field, func)?.iter().copied());
                 }
                 if let ExprKind::EnumVariant { tag, .. } = &expr.kind {
                     // The first eight bytes identify the variant; its payload follows.
@@ -777,6 +831,7 @@ impl LoweringContext {
                         .iconst(types::I64, i64::try_from(*tag).unwrap());
                     values.insert(0, tag);
                 }
+                let values: ValueSeq = values.into();
                 let size = func
                     .builder
                     .ins()
@@ -793,7 +848,7 @@ impl LoweringContext {
                 field_index,
                 field_types,
             } => {
-                let pointer = self.lower_expr(receiver, func)?[0];
+                let pointer = self.lower_expr(receiver, func)?.single();
                 let offset = self.field_offset(field_types, *field_index);
                 let types = self.lower_types(&field_types[*field_index]);
                 return ControlFlow::Continue(self.load_components(pointer, offset, &types, func));
@@ -801,22 +856,22 @@ impl LoweringContext {
             ExprKind::Block(stmts) => return self.lower_stmts(stmts, func),
             ExprKind::Intrinsic(op, args, result_ty) => match op {
                 IntrinsicOperation::ArrayGet => {
-                    let array = self.lower_expr(&args[0], func)?[0];
-                    let index = self.lower_expr(&args[1], func)?[0];
+                    let array = self.lower_expr(&args[0], func)?.single();
+                    let index = self.lower_expr(&args[1], func)?.single();
                     return ControlFlow::Continue(
                         self.emit_load_array_element(array, index, result_ty, func),
                     );
                 }
                 IntrinsicOperation::ArraySet => {
-                    let array = self.lower_expr(&args[0], func)?[0];
-                    let index = self.lower_expr(&args[1], func)?[0];
+                    let array = self.lower_expr(&args[0], func)?.single();
+                    let index = self.lower_expr(&args[1], func)?.single();
                     let values = self.lower_expr(&args[2], func)?;
                     let pointer = self.emit_array_element_pointer(array, index, values.len(), func);
                     self.store_components(pointer, 0, &values, func);
                     None
                 }
                 IntrinsicOperation::ArrayPush => {
-                    let array = self.lower_expr(&args[0], func)?[0];
+                    let array = self.lower_expr(&args[0], func)?.single();
                     let values = self.lower_expr(&args[1], func)?;
                     let components = func
                         .builder
@@ -830,7 +885,7 @@ impl LoweringContext {
                     None
                 }
                 IntrinsicOperation::ArrayPop => {
-                    let array = self.lower_expr(&args[0], func)?[0];
+                    let array = self.lower_expr(&args[0], func)?.single();
                     let types = self.lower_types(result_ty);
                     let components = func
                         .builder
@@ -844,7 +899,7 @@ impl LoweringContext {
                 }
                 IntrinsicOperation::ArrayLength => {
                     // TODO: Give the array header a stable layout and emit a direct length load.
-                    let array = self.lower_expr(&args[0], func)?[0];
+                    let array = self.lower_expr(&args[0], func)?.single();
                     let callee =
                         func.function_ref(self.intrinsic_funcs.array_length, &mut self.module);
                     let call = func.builder.ins().call(callee, &[array]);
@@ -855,8 +910,8 @@ impl LoweringContext {
                 | IntrinsicOperation::LessThanOrEqualInt
                 | IntrinsicOperation::GreaterThanInt
                 | IntrinsicOperation::GreaterThanOrEqualInt => {
-                    let left = self.lower_expr(&args[0], func)?[0];
-                    let right = self.lower_expr(&args[1], func)?[0];
+                    let left = self.lower_expr(&args[0], func)?.single();
+                    let right = self.lower_expr(&args[1], func)?.single();
                     let condition = match op {
                         IntrinsicOperation::EqualInt => IntCC::Equal,
                         IntrinsicOperation::LessThanInt => IntCC::SignedLessThan,
@@ -874,8 +929,8 @@ impl LoweringContext {
                 | IntrinsicOperation::LessThanOrEqualFloat
                 | IntrinsicOperation::GreaterThanFloat
                 | IntrinsicOperation::GreaterThanOrEqualFloat => {
-                    let left = self.lower_expr(&args[0], func)?[0];
-                    let right = self.lower_expr(&args[1], func)?[0];
+                    let left = self.lower_expr(&args[0], func)?.single();
+                    let right = self.lower_expr(&args[1], func)?.single();
                     // Match the VM's f64::total_cmp ordering, including signed zeros and NaNs.
                     let [left, right] = [left, right].map(|value| {
                         let bits =
@@ -903,8 +958,8 @@ impl LoweringContext {
                 | IntrinsicOperation::LessThanOrEqualString
                 | IntrinsicOperation::GreaterThanString
                 | IntrinsicOperation::GreaterThanOrEqualString => {
-                    let left = self.lower_expr(&args[0], func)?[0];
-                    let right = self.lower_expr(&args[1], func)?[0];
+                    let left = self.lower_expr(&args[0], func)?.single();
+                    let right = self.lower_expr(&args[1], func)?.single();
                     let callee =
                         func.function_ref(self.intrinsic_funcs.compare_strings, &mut self.module);
                     let call = func.builder.ins().call(callee, &[left, right]);
@@ -924,8 +979,8 @@ impl LoweringContext {
                 IntrinsicOperation::AddInt
                 | IntrinsicOperation::SubtractInt
                 | IntrinsicOperation::MultiplyInt => {
-                    let left = self.lower_expr(&args[0], func)?[0];
-                    let right = self.lower_expr(&args[1], func)?[0];
+                    let left = self.lower_expr(&args[0], func)?.single();
+                    let right = self.lower_expr(&args[1], func)?.single();
                     let (value, overflow) = match op {
                         IntrinsicOperation::AddInt => func.builder.ins().sadd_overflow(left, right),
                         IntrinsicOperation::SubtractInt => {
@@ -942,8 +997,8 @@ impl LoweringContext {
                 IntrinsicOperation::BitXor
                 | IntrinsicOperation::WrappingAdd
                 | IntrinsicOperation::WrappingMul => {
-                    let left = self.lower_expr(&args[0], func)?[0];
-                    let right = self.lower_expr(&args[1], func)?[0];
+                    let left = self.lower_expr(&args[0], func)?.single();
+                    let right = self.lower_expr(&args[1], func)?.single();
                     Some(match op {
                         IntrinsicOperation::WrappingAdd => func.builder.ins().iadd(left, right),
                         IntrinsicOperation::WrappingMul => func.builder.ins().imul(left, right),
@@ -954,8 +1009,8 @@ impl LoweringContext {
                 IntrinsicOperation::AddFloat
                 | IntrinsicOperation::SubtractFloat
                 | IntrinsicOperation::MultiplyFloat => {
-                    let left = self.lower_expr(&args[0], func)?[0];
-                    let right = self.lower_expr(&args[1], func)?[0];
+                    let left = self.lower_expr(&args[0], func)?.single();
+                    let right = self.lower_expr(&args[1], func)?.single();
                     Some(match op {
                         IntrinsicOperation::AddFloat => func.builder.ins().fadd(left, right),
                         IntrinsicOperation::SubtractFloat => func.builder.ins().fsub(left, right),
@@ -964,15 +1019,15 @@ impl LoweringContext {
                     })
                 }
                 IntrinsicOperation::FloatFromInt => {
-                    let value = self.lower_expr(&args[0], func)?[0];
+                    let value = self.lower_expr(&args[0], func)?.single();
                     Some(func.builder.ins().fcvt_from_sint(types::F64, value))
                 }
                 IntrinsicOperation::IntFromFloat => {
-                    let value = self.lower_expr(&args[0], func)?[0];
+                    let value = self.lower_expr(&args[0], func)?.single();
                     Some(func.builder.ins().fcvt_to_sint_sat(types::I64, value))
                 }
                 IntrinsicOperation::Ceil | IntrinsicOperation::Floor | IntrinsicOperation::Sqrt => {
-                    let value = self.lower_expr(&args[0], func)?[0];
+                    let value = self.lower_expr(&args[0], func)?.single();
                     Some(match op {
                         IntrinsicOperation::Ceil => func.builder.ins().ceil(value),
                         IntrinsicOperation::Floor => func.builder.ins().floor(value),
@@ -981,7 +1036,7 @@ impl LoweringContext {
                     })
                 }
                 IntrinsicOperation::StringCountBytes => {
-                    let string = self.lower_expr(&args[0], func)?[0];
+                    let string = self.lower_expr(&args[0], func)?.single();
                     Some(
                         func.builder
                             .ins()
@@ -1035,14 +1090,14 @@ impl LoweringContext {
                     };
                     let mut values = Vec::new();
                     for arg in args {
-                        values.push(self.lower_expr(arg, func)?[0]);
+                        values.push(self.lower_expr(arg, func)?.single());
                     }
                     let callee = func.function_ref(id, &mut self.module);
                     let call = func.builder.ins().call(callee, &values);
                     Some(func.builder.inst_results(call)[0])
                 }
                 IntrinsicOperation::PrintString | IntrinsicOperation::EprintString => {
-                    let arg = self.lower_expr(&args[0], func)?[0];
+                    let arg = self.lower_expr(&args[0], func)?.single();
                     let id = match op {
                         IntrinsicOperation::PrintString => self.intrinsic_funcs.print_string,
                         IntrinsicOperation::EprintString => self.intrinsic_funcs.eprint_string,
@@ -1053,7 +1108,7 @@ impl LoweringContext {
                     None
                 }
                 IntrinsicOperation::Panic => {
-                    let arg = self.lower_expr(&args[0], func)?[0];
+                    let arg = self.lower_expr(&args[0], func)?.single();
                     let panic_ref =
                         func.function_ref(self.intrinsic_funcs.panic_string, &mut self.module);
                     func.builder.ins().call(panic_ref, &[arg]);
@@ -1061,7 +1116,7 @@ impl LoweringContext {
                     return ControlFlow::Break(());
                 }
                 IntrinsicOperation::Exit => {
-                    let arg = self.lower_expr(&args[0], func)?[0];
+                    let arg = self.lower_expr(&args[0], func)?.single();
                     let converted_arg = func.builder.ins().ireduce(types::I32, arg);
                     let exit_ref = func.function_ref(self.intrinsic_funcs.exit, &mut self.module);
                     func.builder.ins().call(exit_ref, &[converted_arg]);
@@ -1071,7 +1126,7 @@ impl LoweringContext {
                 _ => unimplemented!("{:#?}", expr.kind),
             },
             ExprKind::Unop(op, value) => {
-                let value = self.lower_expr(value, func)?[0];
+                let value = self.lower_expr(value, func)?.single();
                 match op {
                     PrefixOp::Minus => {
                         if func.builder.func.dfg.value_type(value) == types::F64 {
@@ -1098,7 +1153,7 @@ impl LoweringContext {
             ExprKind::FuncCall(func_id, args) => {
                 let mut values = Vec::new();
                 for arg in args {
-                    values.extend(self.lower_expr(arg, func)?);
+                    values.extend(self.lower_expr(arg, func)?.iter().copied());
                 }
                 let declaration = &self.function_declarations[*func_id as usize];
                 let return_types = &declaration.return_types;
@@ -1137,7 +1192,7 @@ impl LoweringContext {
                 } else {
                     func.builder.inst_results(call).to_vec()
                 };
-                return ControlFlow::Continue(results);
+                return ControlFlow::Continue(results.into());
             }
             _ => unimplemented!("{:#?}", expr.kind),
         };
@@ -1148,15 +1203,20 @@ impl LoweringContext {
         &mut self,
         statements: &[Stmt],
         func: &mut FunctionContext,
-    ) -> ControlFlow<(), Vec<Value>> {
-        let mut value = Vec::new();
+    ) -> ControlFlow<(), ValueSeq> {
+        let mut value = ValueSeq::none();
         for stmt in statements {
             value = self.lower_stmt(stmt, func)?;
         }
         ControlFlow::Continue(value)
     }
 
-    fn bind_variable(&mut self, pat: &mir::Pat, values: &[Value], func: &mut FunctionContext) {
+    fn bind_variable(
+        &mut self,
+        pat: &mir::Pat,
+        values: &ValueSeq<impl AsRef<[Value]>>,
+        func: &mut FunctionContext,
+    ) {
         match &pat.kind {
             PatKind::Binding(_) => {
                 let node = self.mir_context.resolution_map[&pat.id].clone();
@@ -1175,15 +1235,16 @@ impl LoweringContext {
                 let mut offset = 0;
                 for pat in pats {
                     let end = offset + self.lower_types(&pat.ty).len();
-                    self.bind_variable(pat, &values[offset..end], func);
+                    self.bind_variable(pat, &values.slice(offset..end), func);
                     offset = end;
                 }
             }
             PatKind::Struct(pats) => {
+                let pointer = values.single();
                 let mut offset = 0;
                 for pat in pats {
                     let types = self.lower_types(&pat.ty);
-                    let fields = self.load_components(values[0], offset, &types, func);
+                    let fields = self.load_components(pointer, offset, &types, func);
                     self.bind_variable(pat, &fields, func);
                     offset += types.len() * 8;
                 }
@@ -1193,11 +1254,7 @@ impl LoweringContext {
         }
     }
 
-    fn lower_stmt(
-        &mut self,
-        stmt: &Stmt,
-        func: &mut FunctionContext,
-    ) -> ControlFlow<(), Vec<Value>> {
+    fn lower_stmt(&mut self, stmt: &Stmt, func: &mut FunctionContext) -> ControlFlow<(), ValueSeq> {
         let value = match &stmt.kind {
             StmtKind::Expr(e) => return self.lower_expr(e, func),
             StmtKind::Let(pat, expr) => {
@@ -1209,7 +1266,7 @@ impl LoweringContext {
                 ExprKind::Variable(_) => {
                     let value = self.lower_expr(rhs, func)?;
                     let node = self.mir_context.resolution_map[&lhs.id].clone();
-                    for (&variable, value) in func.variables[&node].iter().zip(value) {
+                    for (&variable, &value) in func.variables[&node].iter().zip(value.iter()) {
                         func.builder.def_var(variable, value);
                     }
                     Vec::new()
@@ -1220,14 +1277,14 @@ impl LoweringContext {
                     field_types,
                 } => {
                     let values = self.lower_expr(rhs, func)?;
-                    let pointer = self.lower_expr(receiver, func)?[0];
+                    let pointer = self.lower_expr(receiver, func)?.single();
                     let offset = self.field_offset(field_types, *field_index);
                     self.store_components(pointer, offset, &values, func);
                     Vec::new()
                 }
                 ExprKind::IndexAccess { array, index, .. } => {
-                    let array = self.lower_expr(array, func)?[0];
-                    let index = self.lower_expr(index, func)?[0];
+                    let array = self.lower_expr(array, func)?.single();
+                    let index = self.lower_expr(index, func)?.single();
                     let values = self.lower_expr(rhs, func)?;
                     let pointer = self.emit_array_element_pointer(array, index, values.len(), func);
                     self.store_components(pointer, 0, &values, func);
@@ -1238,7 +1295,7 @@ impl LoweringContext {
             StmtKind::Return(expr) => {
                 let value = match expr {
                     Some(expr) => self.lower_expr(expr, func)?,
-                    None => Vec::new(),
+                    None => ValueSeq::none(),
                 };
                 func.emit_return(&value);
                 return ControlFlow::Break(());
@@ -1261,7 +1318,7 @@ impl LoweringContext {
 
                 func.builder.switch_to_block(condition_block);
                 let cond = match self.lower_expr(cond, func) {
-                    ControlFlow::Continue(value) => value[0],
+                    ControlFlow::Continue(value) => value.single(),
                     ControlFlow::Break(()) => {
                         func.builder.seal_block(condition_block);
                         return ControlFlow::Break(());
@@ -1287,6 +1344,6 @@ impl LoweringContext {
                 Vec::new()
             }
         };
-        ControlFlow::Continue(value)
+        ControlFlow::Continue(value.into())
     }
 }
