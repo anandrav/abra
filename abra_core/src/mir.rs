@@ -52,14 +52,17 @@ pub(crate) enum ExprKind {
     Float(String),
     Bool(bool),
     String(String),
-    Array(Vec<Box<Expr>>),
+    Array {
+        elements: Vec<Box<Expr>>,
+        element_ty: Monotype,
+    },
     Block(Vec<Stmt>),
     // AnonymousFunction
     IfElse(Box<Expr>, Box<Stmt>, Option<Box<Stmt>>),
     // Match(Box<Expr>, Vec<Box<MatchArm>>), // replace this with a switch?
     Unop(PrefixOp, Box<Expr>),
     FuncCall(u32 /*function id */, Vec<Expr>),
-    Intrinsic(IntrinsicOperation, Vec<Expr>),
+    Intrinsic(IntrinsicOperation, Vec<Expr>, Monotype),
     Tuple(Vec<Box<Expr>>),
     Struct(Vec<Expr>),
     EnumVariant {
@@ -72,7 +75,11 @@ pub(crate) enum ExprKind {
         field_types: Vec<Monotype>,
     },
     // MemberAccessLeadingDot
-    IndexAccess(Box<Expr>, Box<Expr>),
+    IndexAccess {
+        array: Box<Expr>,
+        index: Box<Expr>,
+        element_ty: Monotype,
+    },
     // TaskBlock
 }
 

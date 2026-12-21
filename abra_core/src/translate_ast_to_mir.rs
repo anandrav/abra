@@ -275,7 +275,19 @@ impl Translator {
             ExprKind::Float(f) => mir::ExprKind::Float(f.clone()),
             ExprKind::Bool(b) => mir::ExprKind::Bool(*b),
             ExprKind::Str(s) => mir::ExprKind::String(s.clone()),
-            ExprKind::Array(_arr) => unimplemented!(),
+            ExprKind::Array(elements) => {
+                let Type::Nominal(Nominal::Array, args) = self.get_ty(mono, expr.node()).unwrap()
+                else {
+                    unreachable!()
+                };
+                mir::ExprKind::Array {
+                    elements: elements
+                        .iter()
+                        .map(|element| self.translate_expr(element, st, mono).into())
+                        .collect(),
+                    element_ty: args[0].monotype().unwrap(),
+                }
+            }
             ExprKind::AnonymousFunction(_, _, _) => unimplemented!(),
             ExprKind::IfElse(cond, tbranch, ebranch) => mir::ExprKind::IfElse(
                 self.translate_expr(cond, st, mono).into(),
@@ -355,6 +367,7 @@ impl Translator {
                         self.translate_expr(left, st, mono),
                         self.translate_expr(right, st, mono),
                     ],
+                    Monotype::Int,
                 ),
                 BinaryOperator::And | BinaryOperator::Or => {
                     let left = self.translate_expr(left, st, mono);
@@ -450,7 +463,17 @@ impl Translator {
                     fields: Vec::new(),
                 }
             }
-            ExprKind::IndexAccess(_, _) => unimplemented!(),
+            ExprKind::IndexAccess(array, index) => {
+                let ty = self.get_ty(mono, array.node()).unwrap();
+                let Type::Nominal(Nominal::Array, args) = ty else {
+                    unimplemented!("native indexing for {ty:?}")
+                };
+                mir::ExprKind::IndexAccess {
+                    array: self.translate_expr(array, st, mono).into(),
+                    index: self.translate_expr(index, st, mono).into(),
+                    element_ty: args[0].monotype().unwrap(),
+                }
+            }
             ExprKind::Unwrap(_) => unimplemented!(),
             ExprKind::Try(_) => unimplemented!(),
             ExprKind::TaskBlock(_) => unimplemented!(),
@@ -503,7 +526,10 @@ impl Translator {
                 let id = self.function_id(method, signature, st);
                 mir::ExprKind::FuncCall(id, args)
             }
-            Declaration::Intrinsic(op) => mir::ExprKind::Intrinsic(*op, args),
+            Declaration::Intrinsic(op) => {
+                let Type::Function(_, result) = signature else { unreachable!() };
+                mir::ExprKind::Intrinsic(*op, args, result.monotype().unwrap())
+            }
             _ => unimplemented!("{:#?}", &decl),
         }
     }

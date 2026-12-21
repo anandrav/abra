@@ -36,6 +36,12 @@ struct FunctionDeclaration {
 
 struct IntrinsicFuncs {
     alloc_aggregate: FuncId,
+    array_new: FuncId,
+    array_data: FuncId,
+    array_element: FuncId,
+    array_length: FuncId,
+    array_push_slot: FuncId,
+    array_pop_slot: FuncId,
     exit: FuncId,
     integer_overflow: FuncId,
     print_string: FuncId,
@@ -121,6 +127,21 @@ impl<'a> FunctionContext<'a> {
 
 fn declare_intrinsic_funcs(module: &mut ObjectModule) -> IntrinsicFuncs {
     let pointer = module.target_config().pointer_type();
+    let mut array_function = |name, params: &[ir::Type], result| {
+        let mut sig = module.make_signature();
+        sig.params.extend(params.iter().copied().map(AbiParam::new));
+        sig.returns.push(AbiParam::new(result));
+        module
+            .declare_function(name, Linkage::Import, &sig)
+            .unwrap()
+    };
+    let array_new = array_function("array_new", &[types::I64, types::I64], pointer);
+    let array_data = array_function("array_data", &[pointer], pointer);
+    let array_element =
+        array_function("array_element", &[pointer, types::I64, types::I64], pointer);
+    let array_length = array_function("array_length", &[pointer], types::I64);
+    let array_push_slot = array_function("array_push_slot", &[pointer, types::I64], pointer);
+    let array_pop_slot = array_function("array_pop_slot", &[pointer, types::I64], pointer);
     let alloc_aggregate = {
         let mut sig = module.make_signature();
         sig.params.push(AbiParam::new(types::I64));
@@ -219,6 +240,12 @@ fn declare_intrinsic_funcs(module: &mut ObjectModule) -> IntrinsicFuncs {
 
     IntrinsicFuncs {
         alloc_aggregate,
+        array_new,
+        array_data,
+        array_element,
+        array_length,
+        array_push_slot,
+        array_pop_slot,
         exit,
         integer_overflow,
         print_string,
@@ -463,7 +490,8 @@ impl LoweringContext {
             Monotype::Int => vec![types::I64],
             Monotype::Float => vec![types::F64],
             Monotype::Bool => vec![types::I8],
-            Monotype::String | Monotype::Nominal(Nominal::Struct(_) | Nominal::Enum(_), _) => {
+            Monotype::String
+            | Monotype::Nominal(Nominal::Struct(_) | Nominal::Enum(_) | Nominal::Array, _) => {
                 vec![self.module.target_config().pointer_type()]
             }
             Monotype::Tuple(elems) => elems.iter().flat_map(|ty| self.lower_types(ty)).collect(),
@@ -574,6 +602,35 @@ impl LoweringContext {
         }
     }
 
+    fn emit_array_element_pointer(
+        &mut self,
+        array: Value,
+        index: Value,
+        components: usize,
+        func: &mut FunctionContext,
+    ) -> Value {
+        let components = func
+            .builder
+            .ins()
+            .iconst(types::I64, i64::try_from(components).unwrap());
+        // TODO: Emit bounds checks and address arithmetic here; call the runtime only on failure.
+        let callee = func.function_ref(self.intrinsic_funcs.array_element, &mut self.module);
+        let call = func.builder.ins().call(callee, &[array, index, components]);
+        func.builder.inst_results(call)[0]
+    }
+
+    fn emit_load_array_element(
+        &mut self,
+        array: Value,
+        index: Value,
+        ty: &Monotype,
+        func: &mut FunctionContext,
+    ) -> Vec<Value> {
+        let types = self.lower_types(ty);
+        let pointer = self.emit_array_element_pointer(array, index, types.len(), func);
+        self.load_components(pointer, 0, &types, func)
+    }
+
     fn lower_expr(
         &mut self,
         expr: &Expr,
@@ -667,6 +724,46 @@ impl LoweringContext {
                 }
                 return ControlFlow::Continue(values);
             }
+            ExprKind::Array {
+                elements: elems,
+                element_ty,
+            } => {
+                let components = self.lower_types(element_ty).len();
+                let mut values = Vec::new();
+                for elem in elems {
+                    values.extend(self.lower_expr(elem, func)?);
+                }
+                let len = func
+                    .builder
+                    .ins()
+                    .iconst(types::I64, i64::try_from(elems.len()).unwrap());
+                let components = func
+                    .builder
+                    .ins()
+                    .iconst(types::I64, i64::try_from(components).unwrap());
+                let callee = func.function_ref(self.intrinsic_funcs.array_new, &mut self.module);
+                let call = func.builder.ins().call(callee, &[len, components]);
+                let array = func.builder.inst_results(call)[0];
+                if !values.is_empty() {
+                    let callee =
+                        func.function_ref(self.intrinsic_funcs.array_data, &mut self.module);
+                    let call = func.builder.ins().call(callee, &[array]);
+                    let pointer = func.builder.inst_results(call)[0];
+                    self.store_components(pointer, 0, &values, func);
+                }
+                Some(array)
+            }
+            ExprKind::IndexAccess {
+                array,
+                index,
+                element_ty,
+            } => {
+                let array = self.lower_expr(array, func)?[0];
+                let index = self.lower_expr(index, func)?[0];
+                return ControlFlow::Continue(
+                    self.emit_load_array_element(array, index, element_ty, func),
+                );
+            }
             ExprKind::Struct(fields) | ExprKind::EnumVariant { fields, .. } => {
                 let mut values = Vec::new();
                 for field in fields {
@@ -702,7 +799,57 @@ impl LoweringContext {
                 return ControlFlow::Continue(self.load_components(pointer, offset, &types, func));
             }
             ExprKind::Block(stmts) => return self.lower_stmts(stmts, func),
-            ExprKind::Intrinsic(op, args) => match op {
+            ExprKind::Intrinsic(op, args, result_ty) => match op {
+                IntrinsicOperation::ArrayGet => {
+                    let array = self.lower_expr(&args[0], func)?[0];
+                    let index = self.lower_expr(&args[1], func)?[0];
+                    return ControlFlow::Continue(
+                        self.emit_load_array_element(array, index, result_ty, func),
+                    );
+                }
+                IntrinsicOperation::ArraySet => {
+                    let array = self.lower_expr(&args[0], func)?[0];
+                    let index = self.lower_expr(&args[1], func)?[0];
+                    let values = self.lower_expr(&args[2], func)?;
+                    let pointer = self.emit_array_element_pointer(array, index, values.len(), func);
+                    self.store_components(pointer, 0, &values, func);
+                    None
+                }
+                IntrinsicOperation::ArrayPush => {
+                    let array = self.lower_expr(&args[0], func)?[0];
+                    let values = self.lower_expr(&args[1], func)?;
+                    let components = func
+                        .builder
+                        .ins()
+                        .iconst(types::I64, i64::try_from(values.len()).unwrap());
+                    let callee =
+                        func.function_ref(self.intrinsic_funcs.array_push_slot, &mut self.module);
+                    let call = func.builder.ins().call(callee, &[array, components]);
+                    let pointer = func.builder.inst_results(call)[0];
+                    self.store_components(pointer, 0, &values, func);
+                    None
+                }
+                IntrinsicOperation::ArrayPop => {
+                    let array = self.lower_expr(&args[0], func)?[0];
+                    let types = self.lower_types(result_ty);
+                    let components = func
+                        .builder
+                        .ins()
+                        .iconst(types::I64, i64::try_from(types.len()).unwrap());
+                    let callee =
+                        func.function_ref(self.intrinsic_funcs.array_pop_slot, &mut self.module);
+                    let call = func.builder.ins().call(callee, &[array, components]);
+                    let pointer = func.builder.inst_results(call)[0];
+                    return ControlFlow::Continue(self.load_components(pointer, 0, &types, func));
+                }
+                IntrinsicOperation::ArrayLength => {
+                    // TODO: Give the array header a stable layout and emit a direct length load.
+                    let array = self.lower_expr(&args[0], func)?[0];
+                    let callee =
+                        func.function_ref(self.intrinsic_funcs.array_length, &mut self.module);
+                    let call = func.builder.ins().call(callee, &[array]);
+                    Some(func.builder.inst_results(call)[0])
+                }
                 IntrinsicOperation::EqualInt
                 | IntrinsicOperation::LessThanInt
                 | IntrinsicOperation::LessThanOrEqualInt
@@ -1076,6 +1223,14 @@ impl LoweringContext {
                     let pointer = self.lower_expr(receiver, func)?[0];
                     let offset = self.field_offset(field_types, *field_index);
                     self.store_components(pointer, offset, &values, func);
+                    Vec::new()
+                }
+                ExprKind::IndexAccess { array, index, .. } => {
+                    let array = self.lower_expr(array, func)?[0];
+                    let index = self.lower_expr(index, func)?[0];
+                    let values = self.lower_expr(rhs, func)?;
+                    let pointer = self.emit_array_element_pointer(array, index, values.len(), func);
+                    self.store_components(pointer, 0, &values, func);
                     Vec::new()
                 }
                 _ => unimplemented!("{:#?}", lhs.kind),

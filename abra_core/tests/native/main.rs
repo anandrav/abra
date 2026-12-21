@@ -1173,6 +1173,131 @@ println('constructed')
 }
 
 #[test]
+fn array_scalars_and_growth() {
+    let src = r#"
+let values: array<int> = []
+let alias = values
+var index = 0
+while index < 80 {
+    values.push(index)
+    index += 1
+}
+alias[0] = 9
+values[1] += 10
+println((values.len(), alias[0], values[1], values.pop()))
+println(alias.len())
+array_set(values, 2, 99)
+println(array_get(values, 2))
+let numbers = [1.5]
+numbers.push(2.5)
+numbers[0] = 3.5
+println(numbers.pop() + numbers[0])
+let flags = [true, false]
+flags[1] = true
+println(flags)
+let words = ['a']
+words.push('b')
+println(words)
+"#;
+    expect_output(
+        src,
+        "(80, 9, 11, 79)\n79\n99\n6\n[ true, true ]\n[ a, b ]\n",
+    );
+}
+
+#[test]
+fn array_nested_and_void_elements() {
+    let src = r#"
+fn append_pop(values: array<T>, value: T) -> T { values.push(value); values.pop() }
+let tuples = [(1, (true, 2.5))]
+println(append_pop(tuples, (9, (false, 3.5))))
+tuples[0] = (7, (true, 4.5))
+println(tuples[0])
+let singles = [(nil, 1, nil)]
+println(append_pop(singles, (nil, 2, nil)))
+type Cell = { value: int }
+let cell = Cell(1)
+let cells = [cell]
+cells.push(cell)
+cells[1].value = 9
+println(cell.value)
+println(cells.pop().value)
+let rows = [[1], [2, 3]]
+rows[0].push(4)
+rows[1][0] = 5
+println(rows)
+let empty: array<void> = []
+empty.push(print('p'))
+println(empty.pop())
+println(empty.len())
+empty.push(nil)
+println(empty[0])
+let units = [(nil, nil)]
+println(append_pop(units, (nil, nil)))
+units[0] = (nil, nil)
+println(units.len())
+"#;
+    expect_output(
+        src,
+        "(9, (false, 3.5))\n(7, (true, 4.5))\n(nil, 2, nil)\n9\n9\n[ [ 1, 4 ], [ 5, 3 ] ]\npnil\n0\nnil\n(nil, nil)\n1\n",
+    );
+}
+
+#[test]
+fn array_evaluation_order() {
+    let src = r#"
+fn receiver(values: array<int>) -> array<int> { print('a'); values }
+fn index() -> int { print('i'); 0 }
+let values = [1]
+receiver(values)[index()] = {
+    print('v')
+    var count = 0
+    while count < 80 { values.push(count); count += 1 }
+    3
+}
+println(values[0])
+receiver(values)[index()] += { print('v'); 2 }
+println(values[0])
+values.push({ values.push(7); 8 })
+println((values.pop(), values.pop()))
+let other = [1]
+other[1] = { other.push(2); 3 }
+println(other)
+fn early() -> array<int> { [1, { return [9] }, 3] }
+println(early())
+"#;
+    expect_output(src, "aiv3\naiaiv5\n(8, 7)\n[ 1, 3 ]\n[ 9 ]\n");
+}
+
+#[test]
+fn array_errors() {
+    for (src, error) in [
+        (
+            "[1][-1]",
+            "error: array index -1 out of bounds for length 1\n",
+        ),
+        (
+            "[1][1]",
+            "error: array index 1 out of bounds for length 1\n",
+        ),
+        (
+            "let values = [1]; values[1] = 2",
+            "error: array index 1 out of bounds for length 1\n",
+        ),
+        (
+            "let values: array<void> = []; values[0]",
+            "error: array index 0 out of bounds for length 0\n",
+        ),
+        (
+            "let values: array<int> = []; values.pop()",
+            "error: cannot pop an empty array\n",
+        ),
+    ] {
+        expect_error(src, error);
+    }
+}
+
+#[test]
 fn hello_world() {
     let src = r#"
 println('hello world')

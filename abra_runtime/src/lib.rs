@@ -12,12 +12,18 @@ pub struct AbraString {
     len: u64,
 }
 
+pub struct AbraArray {
+    len: usize,
+    // Popped slots stay allocated so generated code can read the removed element.
+    data: Vec<u64>,
+}
+
 fn fail(message: &str) -> ! {
     eprintln!("{message}");
     std::process::exit(1)
 }
 
-/// Allocates eight-byte-aligned storage for a native struct or enum.
+/// Allocates eight-byte-aligned storage for a native struct, enum, or array header.
 #[unsafe(no_mangle)]
 pub extern "C" fn alloc_aggregate(size: u64) -> *mut u8 {
     let size = usize::try_from(size).unwrap_or_else(|_| fail("Aggregate allocation is too large"));
@@ -28,6 +34,124 @@ pub extern "C" fn alloc_aggregate(size: u64) -> *mut u8 {
         fail("Could not allocate aggregate");
     }
     pointer
+}
+
+fn resize_array(array: &mut AbraArray, len: usize, components: usize) {
+    let slots = len
+        .checked_mul(components)
+        .unwrap_or_else(|| fail("Array allocation is too large"));
+    if slots > array.data.len() {
+        array
+            .data
+            .try_reserve(slots - array.data.len())
+            .unwrap_or_else(|_| fail("Could not allocate array elements"));
+        array.data.resize(slots, 0);
+    }
+    array.len = len;
+}
+
+/// Creates an array with eight-byte component slots and zeroed element storage.
+#[unsafe(no_mangle)]
+pub extern "C" fn array_new(len: u64, components: u64) -> *mut AbraArray {
+    let len = usize::try_from(len)
+        .ok()
+        .filter(|&len| len <= i64::MAX as usize)
+        .unwrap_or_else(|| fail("Array length is too large"));
+    let components =
+        usize::try_from(components).unwrap_or_else(|_| fail("Array element is too large"));
+    let mut array = AbraArray {
+        len: 0,
+        data: Vec::new(),
+    };
+    resize_array(&mut array, len, components);
+    let pointer = alloc_aggregate(mem::size_of::<AbraArray>() as u64).cast::<AbraArray>();
+    unsafe { pointer.write(array) };
+    pointer
+}
+
+/// Returns the array's element buffer for direct initialization.
+/// # Safety
+/// The array must be valid; write within its allocated storage before any mutation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn array_data(array: *mut AbraArray) -> *mut u8 {
+    let array = unsafe { &mut *array };
+    array.data.as_mut_ptr().cast()
+}
+
+/// Returns an element's storage after checking its index.
+/// # Safety
+/// The array must be valid; use the returned storage before another array mutation.
+/// The component count must match the array's element type.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn array_element(
+    array: *mut AbraArray,
+    index: i64,
+    components: u64,
+) -> *mut u8 {
+    let array = unsafe { &mut *array };
+    if index < 0 || index as u64 >= array.len as u64 {
+        fail(&format!(
+            "error: array index {index} out of bounds for length {}",
+            array.len
+        ));
+    }
+    unsafe {
+        array
+            .data
+            .as_mut_ptr()
+            .add(index as usize * components as usize)
+            .cast()
+    }
+}
+
+/// Returns the number of elements in an array.
+/// # Safety
+/// The pointer must identify a valid native array.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn array_length(array: *const AbraArray) -> i64 {
+    unsafe { (*array).len as i64 }
+}
+
+/// Appends an element and returns its storage for immediate initialization.
+/// # Safety
+/// The array must be valid; initialize the element before another array mutation.
+/// The component count must match the array's element type.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn array_push_slot(array: *mut AbraArray, components: u64) -> *mut u8 {
+    let array = unsafe { &mut *array };
+    let index = array.len;
+    let len = index
+        .checked_add(1)
+        .filter(|&len| len <= i64::MAX as usize)
+        .unwrap_or_else(|| fail("Array length is too large"));
+    resize_array(array, len, components as usize);
+    unsafe {
+        array
+            .data
+            .as_mut_ptr()
+            .add(index * components as usize)
+            .cast()
+    }
+}
+
+/// Removes the last element and returns its storage for immediate reading.
+/// # Safety
+/// The array must be valid; read the returned storage before another array mutation.
+/// The component count must match the array's element type.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn array_pop_slot(array: *mut AbraArray, components: u64) -> *mut u8 {
+    let array = unsafe { &mut *array };
+    array.len = array
+        .len
+        .checked_sub(1)
+        .unwrap_or_else(|| fail("error: cannot pop an empty array"));
+    unsafe {
+        array
+            .data
+            .as_mut_ptr()
+            .add(array.len * components as usize)
+            .cast()
+    }
 }
 
 /// Reports integer overflow or underflow and exits with status 1.
