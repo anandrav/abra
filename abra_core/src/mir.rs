@@ -61,7 +61,16 @@ pub(crate) enum ExprKind {
     FuncCall(u32 /*function id */, Vec<Expr>),
     Intrinsic(IntrinsicOperation, Vec<Expr>),
     Tuple(Vec<Box<Expr>>),
-    // MemberAccess
+    Struct(Vec<Expr>),
+    EnumVariant {
+        tag: usize,
+        fields: Vec<Expr>,
+    },
+    FieldAccess {
+        receiver: Box<Expr>,
+        field_index: usize,
+        field_types: Vec<Monotype>,
+    },
     // MemberAccessLeadingDot
     IndexAccess(Box<Expr>, Box<Expr>),
     // TaskBlock
@@ -119,6 +128,7 @@ pub(crate) enum PatKind {
     Bool(bool),
     Str(String),
     Tuple(Vec<Box<Pat>>),
+    Struct(Vec<Box<Pat>>),
 }
 
 /*

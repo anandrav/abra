@@ -1,12 +1,12 @@
 use crate::ast::{
     AssignOperator, AstNode, BinaryOperator, Expr, ExprKind, FileAst, FuncDef, ItemKind, NodeId,
-    Pat, PatKind, Stmt, StmtKind,
+    Pat, PatKind, PatStructFields, Stmt, StmtKind,
 };
 use crate::intrinsic::IntrinsicOperation;
 use crate::mir;
 use crate::mir::MirContext;
 use crate::parse::PrefixOp;
-use crate::statics::typecheck::{Monotype, SolvedType};
+use crate::statics::typecheck::{Monotype, Nominal, SolvedType};
 use crate::statics::{Declaration, FuncResolutionKind, PolytypeDeclaration, StaticsContext, Type};
 use crate::translate_helpers::*;
 use std::mem::take;
@@ -258,8 +258,17 @@ impl Translator {
 
         let kind = match &*expr.kind {
             ExprKind::Variable(s) => {
-                self.forward_name_resolution(expr.id, id, st);
-                mir::ExprKind::Variable(s.clone())
+                if let Declaration::EnumVariant { variant, .. } =
+                    &self.statics.resolution_map[&expr.id]
+                {
+                    mir::ExprKind::EnumVariant {
+                        tag: *variant,
+                        fields: Vec::new(),
+                    }
+                } else {
+                    self.forward_name_resolution(expr.id, id, st);
+                    mir::ExprKind::Variable(s.clone())
+                }
             }
             ExprKind::Nil => mir::ExprKind::Nil,
             ExprKind::Int(n) => mir::ExprKind::Int(*n),
@@ -413,8 +422,34 @@ impl Translator {
                     .map(|elem| self.translate_expr(elem, st, mono).into())
                     .collect(),
             ),
-            ExprKind::MemberAccess(_, _) => unimplemented!(),
-            ExprKind::MemberAccessLeadingDot(_) => unimplemented!(),
+            ExprKind::MemberAccess(receiver, name) => {
+                match &self.statics.resolution_map[&name.id] {
+                    Declaration::EnumVariant { variant, .. } => mir::ExprKind::EnumVariant {
+                        tag: *variant,
+                        fields: Vec::new(),
+                    },
+                    Declaration::StructField { field, .. } => {
+                        let receiver_ty = self.get_ty(mono, receiver.node()).unwrap();
+                        mir::ExprKind::FieldAccess {
+                            receiver: self.translate_expr(receiver, st, mono).into(),
+                            field_index: *field,
+                            field_types: self.struct_field_types(&receiver_ty),
+                        }
+                    }
+                    _ => unimplemented!("native member access: {:?}", expr.kind),
+                }
+            }
+            ExprKind::MemberAccessLeadingDot(name) => {
+                let Declaration::EnumVariant { variant, .. } =
+                    &self.statics.resolution_map[&name.id]
+                else {
+                    unreachable!()
+                };
+                mir::ExprKind::EnumVariant {
+                    tag: *variant,
+                    fields: Vec::new(),
+                }
+            }
             ExprKind::IndexAccess(_, _) => unimplemented!(),
             ExprKind::Unwrap(_) => unimplemented!(),
             ExprKind::Try(_) => unimplemented!(),
@@ -436,6 +471,11 @@ impl Translator {
         st: &mut TranslatorState,
     ) -> mir::ExprKind {
         match decl {
+            Declaration::Struct(_) => mir::ExprKind::Struct(args),
+            Declaration::EnumVariant { variant, .. } => mir::ExprKind::EnumVariant {
+                tag: *variant,
+                fields: args,
+            },
             Declaration::FreeFunction(FuncResolutionKind::Ordinary(f))
             | Declaration::MemberFunction(f) => {
                 let id = self.function_id(f, signature, st);
@@ -466,6 +506,31 @@ impl Translator {
             Declaration::Intrinsic(op) => mir::ExprKind::Intrinsic(*op, args),
             _ => unimplemented!("{:#?}", &decl),
         }
+    }
+
+    fn struct_field_types(&self, ty: &Type) -> Vec<Monotype> {
+        let Type::Nominal(Nominal::Struct(def), args) = ty else {
+            unreachable!("expected struct type: {ty:?}")
+        };
+        let mono = MonomorphEnv::empty();
+        for (param, arg) in def.ty_args.iter().zip(args) {
+            let Declaration::Polytype(decl) = &self.statics.resolution_map[&param.name.id] else {
+                unreachable!()
+            };
+            mono.extend(decl.clone(), arg.clone());
+        }
+        def.fields
+            .iter()
+            .map(|field| {
+                field
+                    .ty
+                    .to_solved_type(&self.statics)
+                    .unwrap()
+                    .subst(&mono)
+                    .monotype()
+                    .unwrap()
+            })
+            .collect()
     }
 
     fn function_id(&self, f: &Rc<FuncDef>, signature: Type, st: &mut TranslatorState) -> u32 {
@@ -514,7 +579,34 @@ impl Translator {
                     .map(|p| self.translate_pat(p, st, mono).into())
                     .collect(),
             ),
-            PatKind::Struct(_, _) => unimplemented!(),
+            PatKind::Struct(name, fields) => {
+                let fields = match fields {
+                    PatStructFields::Positional(fields) => fields.clone(),
+                    PatStructFields::Named(fields) => {
+                        let Declaration::Struct(def) = &self.statics.resolution_map[&name.id]
+                        else {
+                            unreachable!()
+                        };
+                        def.fields
+                            .iter()
+                            .map(|field| {
+                                fields
+                                    .iter()
+                                    .find(|(name, _)| name.v == field.name.v)
+                                    .unwrap()
+                                    .1
+                                    .clone()
+                            })
+                            .collect()
+                    }
+                };
+                mir::PatKind::Struct(
+                    fields
+                        .iter()
+                        .map(|field| self.translate_pat(field, st, mono).into())
+                        .collect(),
+                )
+            }
             PatKind::Or(_, _) => unimplemented!(),
         };
 

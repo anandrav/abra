@@ -3,7 +3,7 @@ use crate::intrinsic::IntrinsicOperation;
 use crate::mir;
 use crate::mir::{Expr, ExprKind, Function, MirContext, PatKind, Stmt, StmtKind};
 use crate::parse::PrefixOp;
-use crate::statics::typecheck::Monotype;
+use crate::statics::typecheck::{Monotype, Nominal};
 use cranelift::codegen::ir;
 use cranelift::prelude::*;
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module};
@@ -35,6 +35,7 @@ struct FunctionDeclaration {
 }
 
 struct IntrinsicFuncs {
+    alloc_aggregate: FuncId,
     exit: FuncId,
     integer_overflow: FuncId,
     print_string: FuncId,
@@ -120,6 +121,14 @@ impl<'a> FunctionContext<'a> {
 
 fn declare_intrinsic_funcs(module: &mut ObjectModule) -> IntrinsicFuncs {
     let pointer = module.target_config().pointer_type();
+    let alloc_aggregate = {
+        let mut sig = module.make_signature();
+        sig.params.push(AbiParam::new(types::I64));
+        sig.returns.push(AbiParam::new(pointer));
+        module
+            .declare_function("alloc_aggregate", Linkage::Import, &sig)
+            .unwrap()
+    };
     let exit = {
         let mut sig = module.make_signature();
         sig.params.push(AbiParam::new(types::I32));
@@ -209,6 +218,7 @@ fn declare_intrinsic_funcs(module: &mut ObjectModule) -> IntrinsicFuncs {
     unary_float_sig.returns.push(AbiParam::new(types::F64));
 
     IntrinsicFuncs {
+        alloc_aggregate,
         exit,
         integer_overflow,
         print_string,
@@ -453,7 +463,9 @@ impl LoweringContext {
             Monotype::Int => vec![types::I64],
             Monotype::Float => vec![types::F64],
             Monotype::Bool => vec![types::I8],
-            Monotype::String => vec![self.module.target_config().pointer_type()],
+            Monotype::String | Monotype::Nominal(Nominal::Struct(_) | Nominal::Enum(_), _) => {
+                vec![self.module.target_config().pointer_type()]
+            }
             Monotype::Tuple(elems) => elems.iter().flat_map(|ty| self.lower_types(ty)).collect(),
             _ => unimplemented!("native type: {ty:?}"),
         }
@@ -513,6 +525,53 @@ impl LoweringContext {
 
         func.builder.switch_to_block(continue_block);
         func.builder.seal_block(continue_block);
+    }
+
+    fn field_offset(&self, field_types: &[Monotype], field_index: usize) -> usize {
+        field_types[..field_index]
+            .iter()
+            .map(|ty| self.lower_types(ty).len())
+            .sum::<usize>()
+            * 8
+    }
+
+    fn load_components(
+        &self,
+        pointer: Value,
+        offset: usize,
+        types: &[ir::Type],
+        func: &mut FunctionContext,
+    ) -> Vec<Value> {
+        types
+            .iter()
+            .enumerate()
+            .map(|(index, &ty)| {
+                func.builder.ins().load(
+                    ty,
+                    ir::MemFlagsData::new(),
+                    pointer,
+                    i32::try_from(offset + index * 8).unwrap(),
+                )
+            })
+            .collect()
+    }
+
+    fn store_components(
+        &self,
+        pointer: Value,
+        offset: usize,
+        values: &[Value],
+        func: &mut FunctionContext,
+    ) {
+        for (index, &value) in values.iter().enumerate() {
+            func.builder.ins().store(
+                ir::MemFlagsData::new(),
+                value,
+                pointer,
+                // Tuple fields use the same eight-byte component slots as function results.
+                i32::try_from(offset + index * 8).unwrap(),
+            );
+        }
     }
 
     fn lower_expr(
@@ -607,6 +666,40 @@ impl LoweringContext {
                     values.extend(self.lower_expr(elem, func)?);
                 }
                 return ControlFlow::Continue(values);
+            }
+            ExprKind::Struct(fields) | ExprKind::EnumVariant { fields, .. } => {
+                let mut values = Vec::new();
+                for field in fields {
+                    values.extend(self.lower_expr(field, func)?);
+                }
+                if let ExprKind::EnumVariant { tag, .. } = &expr.kind {
+                    // The first eight bytes identify the variant; its payload follows.
+                    let tag = func
+                        .builder
+                        .ins()
+                        .iconst(types::I64, i64::try_from(*tag).unwrap());
+                    values.insert(0, tag);
+                }
+                let size = func
+                    .builder
+                    .ins()
+                    .iconst(types::I64, i64::try_from(values.len() * 8).unwrap());
+                let callee =
+                    func.function_ref(self.intrinsic_funcs.alloc_aggregate, &mut self.module);
+                let call = func.builder.ins().call(callee, &[size]);
+                let pointer = func.builder.inst_results(call)[0];
+                self.store_components(pointer, 0, &values, func);
+                Some(pointer)
+            }
+            ExprKind::FieldAccess {
+                receiver,
+                field_index,
+                field_types,
+            } => {
+                let pointer = self.lower_expr(receiver, func)?[0];
+                let offset = self.field_offset(field_types, *field_index);
+                let types = self.lower_types(&field_types[*field_index]);
+                return ControlFlow::Continue(self.load_components(pointer, offset, &types, func));
             }
             ExprKind::Block(stmts) => return self.lower_stmts(stmts, func),
             ExprKind::Intrinsic(op, args) => match op {
@@ -939,6 +1032,15 @@ impl LoweringContext {
                     offset = end;
                 }
             }
+            PatKind::Struct(pats) => {
+                let mut offset = 0;
+                for pat in pats {
+                    let types = self.lower_types(&pat.ty);
+                    let fields = self.load_components(values[0], offset, &types, func);
+                    self.bind_variable(pat, &fields, func);
+                    offset += types.len() * 8;
+                }
+            }
             PatKind::Wildcard | PatKind::Void => {}
             _ => unimplemented!("{:#?}", pat.kind),
         }
@@ -963,6 +1065,17 @@ impl LoweringContext {
                     for (&variable, value) in func.variables[&node].iter().zip(value) {
                         func.builder.def_var(variable, value);
                     }
+                    Vec::new()
+                }
+                ExprKind::FieldAccess {
+                    receiver,
+                    field_index,
+                    field_types,
+                } => {
+                    let values = self.lower_expr(rhs, func)?;
+                    let pointer = self.lower_expr(receiver, func)?[0];
+                    let offset = self.field_offset(field_types, *field_index);
+                    self.store_components(pointer, offset, &values, func);
                     Vec::new()
                 }
                 _ => unimplemented!("{:#?}", lhs.kind),

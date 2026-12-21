@@ -996,6 +996,183 @@ println(other)
 }
 
 #[test]
+fn struct_fields_and_aliases() {
+    let src = r#"
+type Record = { unit: void, count: int, ratio: float, enabled: bool, name: string }
+type Outer = { record: Record }
+var record = Record(nil, 7, 1.5, true, 'hello')
+let alias = record
+let outer = Outer(record)
+println((record.unit, (record.count, record.ratio), record.enabled, record.name))
+outer.record.count += 3
+record.ratio = 2.5
+record.enabled = false
+record.name = 'goodbye' .. '!'
+record.unit = nil
+println((alias.count, alias.ratio, alias.enabled, alias.name))
+record = Record(nil, 42, 0.0, true, 'new')
+println(alias.count)
+outer.record = record
+outer.record.count = 43
+println(record.count)
+"#;
+    expect_output(
+        src,
+        "(nil, (7, 1.5), true, hello)\n(10, 2.5, false, goodbye!)\n10\n43\n",
+    );
+}
+
+#[test]
+fn struct_defaults_and_named_fields() {
+    let src = r#"
+type Cell = { value: int }
+type Record = { name: string, count: int = 5, cell: Cell = Cell(0) }
+let a = Record('a')
+let b = Record(cell = Cell(2), name = 'b', count = 9)
+let c = Record('c')
+a.cell.value = 1
+println((a.name, a.count, a.cell.value))
+println((b.name, b.count, b.cell.value))
+println(c.cell.value)
+"#;
+    expect_output(src, "(a, 5, 1)\n(b, 9, 2)\n0\n");
+}
+
+#[test]
+fn struct_generics_functions_and_methods() {
+    let src = r#"
+type Box<T> = { before: bool, value: T, after: string }
+extend Box<T> {
+    fn get(self) -> T { self.value }
+    fn replace(self, value: T) { self.value = value }
+}
+implement ToString for Box<T ToString> {
+    fn str(self) -> string { 'Box(' .. self.value .. ')' }
+}
+fn unpack(box: Box<T>) -> T {
+    let Box(_, value, _) = box
+    value
+}
+fn make(n: int) -> (Box<int>, int) {
+    if n == 0 { return (Box(true, 0, 'integer'), 7) }
+    let (box, number) = make(n - 1)
+    box.value += 1
+    (box, number)
+}
+let (integer, number) = make(3)
+let tuple = Box(false, (2.5, (true, 'hello')), 'tuple')
+let unit = Box(true, (nil, nil), 'unit')
+tuple.replace((3.5, (false, 'goodbye')))
+unit.replace((nil, nil))
+println((integer, number))
+println(unpack(tuple))
+println((unit.get(), unit.after))
+println(tuple.after)
+let nested = Box(false, integer, 'nested')
+nested.value.replace(9)
+println(integer)
+"#;
+    expect_output(
+        src,
+        "(Box(3), 7)\n(3.5, (false, goodbye))\n((nil, nil), unit)\ntuple\nBox(9)\n",
+    );
+}
+
+#[test]
+fn struct_destructuring_and_empty_storage() {
+    let src = r#"
+type Empty = {}
+type Box<T> = { value: T, unit: void, flag: bool }
+let Empty() = Empty()
+let box = Box((7, 'hello'), nil, true)
+let Box((number, text), nil, flag) = box
+println((number, text, flag))
+let Box(flag = enabled, value = (_, name), unit = _) = box
+println((enabled, name))
+let Box(Box(value, _, _), _, _) = Box(box, nil, false)
+println(value)
+let Box(unit, _, _) = Box(nil, nil, true)
+println(unit)
+"#;
+    expect_output(src, "(7, hello, true)\n(true, hello)\n(7, hello)\nnil\n");
+}
+
+#[test]
+fn struct_control_flow_and_evaluation() {
+    let src = r#"
+type Pair = { first: int, second: int }
+fn build(early: bool) -> Pair {
+    Pair({ print('a'); 1 }, { if early { return Pair(7, 8) }; print('b'); 2 })
+}
+fn receiver(pair: Pair) -> Pair { print('r'); pair }
+let pair = if true { build(true) } else { panic('unreachable') }
+println(pair.first)
+println(build(false).second)
+receiver(pair).first = { print('v'); 3 }
+println(pair.first)
+receiver(pair).first += { print('v'); 4 }
+println(pair.first)
+var index = 0
+while index < 3 {
+    pair.first += index
+    index += 1
+}
+println(pair.first)
+"#;
+    expect_output(src, "a7\nab2\nvr3\nrvr7\n10\n");
+}
+
+#[test]
+fn enum_constructors() {
+    let src = r#"
+type Event =
+    | Empty
+    | Data(number: int = 1, label: string = 'default', enabled: bool = true)
+    | Values(int, void, (bool, float), string)
+    | Unit(void)
+fn number(label: string, value: int) -> int { print(label); value }
+let _ = Event.Empty
+let _: Event = .Empty
+let _ = Event.Data()
+let _: Event = .Data(label = { print('l'); 'override' }, number = number('v', 2))
+let _ = Event.Values(number('i', 3), print('u'), ({ print('b'); true }, { print('f'); 2.5 }), 'text')
+let _: Event = .Unit(print('z'))
+println('!')
+"#;
+    expect_output(src, "vliubfz!\n");
+}
+
+#[test]
+fn enum_functions_and_aggregate_storage() {
+    let src = r#"
+type Choice<T> = Empty | Value(T) | Nested(Choice<T>)
+type Holder<T> = { value: Choice<T> }
+fn identity(value: T) -> T { value }
+fn wrap(value: T) -> Choice<T> { .Value(value) }
+fn make(n: int) -> Choice<int> {
+    if n == 0 { return .Empty }
+    .Nested(make(n - 1))
+}
+extend Choice<T> {
+    fn nested(self) -> Choice<T> { .Nested(self) }
+}
+let integer = wrap(7)
+let tuple = wrap((true, 2.5, 'hello'))
+let unit = wrap((nil, nil))
+let holder = Holder(integer)
+holder.value = make(3).nested()
+var choice = if true { identity(holder.value) } else { .Empty }
+choice = wrap(9)
+let _ = identity((choice, tuple, unit))
+let _: option<Choice<int>> = .some(identity(integer))
+let _: result<Choice<int>, string> = .err('error')
+let _ = wrap(Holder(wrap('nested struct')))
+println('constructed')
+"#;
+    expect_output(src, "constructed\n");
+}
+
+#[test]
 fn hello_world() {
     let src = r#"
 println('hello world')

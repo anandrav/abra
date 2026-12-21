@@ -17,6 +17,19 @@ fn fail(message: &str) -> ! {
     std::process::exit(1)
 }
 
+/// Allocates eight-byte-aligned storage for a native struct or enum.
+#[unsafe(no_mangle)]
+pub extern "C" fn alloc_aggregate(size: u64) -> *mut u8 {
+    let size = usize::try_from(size).unwrap_or_else(|_| fail("Aggregate allocation is too large"));
+    let layout = Layout::from_size_align(size.max(8), 8)
+        .unwrap_or_else(|_| fail("Aggregate allocation is too large"));
+    let pointer = unsafe { alloc(layout) };
+    if pointer.is_null() {
+        fail("Could not allocate aggregate");
+    }
+    pointer
+}
+
 /// Reports integer overflow or underflow and exits with status 1.
 #[unsafe(no_mangle)]
 pub extern "C" fn integer_overflow() -> ! {
