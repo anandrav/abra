@@ -839,6 +839,163 @@ fn intrinsic() -> int {
 }
 
 #[test]
+fn tuple_destructuring() {
+    let src = r#"
+let value = (7, (true, 1.5), 'hello', nil)
+let (a, (b, c), d, e) = value
+println(a)
+println(b)
+println(c)
+println(d)
+println(e)
+let (_, (_, f), _, _) = value
+println(f)
+let (_, last) = ((1, (2, 3)), 4)
+println(last)
+let (nil, x) = (nil, 5)
+println(x)
+"#;
+    expect_output(src, "7\ntrue\n1.5\nhello\nnil\n1.5\n4\n5\n");
+}
+
+#[test]
+fn tuple_functions() {
+    let src = r#"
+println(choose(true, identity((7, 'hello')), 2.5))
+println(choose(false, (9, 'goodbye'), 3.5))
+let ((a, b), (c, (d, e))) = pair(identity((1, 2)), (3, (4, 5)))
+println(a + b + c + d + e)
+println(recurse(3))
+
+fn identity(value: T) -> T { value }
+fn pair(left: T, right: U) -> (T, U) { (left, right) }
+fn choose(flag: bool, value: (int, string), number: float) -> (int, (string, float, bool)) {
+    let (n, text) = value
+    if flag { (n, (text, number, flag)) } else { (n + 1, (text, number, flag)) }
+}
+fn recurse(n: int) -> (int, string) {
+    if n == 0 { return (7, 'done') }
+    recurse(n - 1)
+}
+"#;
+    expect_output(
+        src,
+        "(7, (hello, 2.5, true))\n(10, (goodbye, 3.5, false))\n15\n(7, done)\n",
+    );
+}
+
+#[test]
+fn tuple_parameter_ranges_with_void() {
+    let src = r#"
+println(combine(print('a'), (7, print('b')), print('c'), (true, ('hello', 2.5)), print('d')))
+
+fn combine(before: void, left: (int, void), middle: void,
+           right: (bool, (string, float)), after: void) -> (int, (bool, string, float)) {
+    let (number, _) = left
+    let (flag, (text, decimal)) = right
+    (number, (flag, text, decimal))
+}
+"#;
+    expect_output(src, "abcd(7, (true, hello, 2.5))\n");
+}
+
+#[test]
+fn tuple_zero_and_one_components() {
+    let src = r#"
+let empty = identity((nil, (nil, nil)))
+let (a, (b, c)) = empty
+println(a)
+println(b)
+println(c)
+let one = identity((nil, 42, nil))
+let (_, n, _) = one
+println(n)
+println(identity((nil, false)))
+var zero = (nil, nil)
+zero = if false { (print('bad'), nil) } else { (print('z'), nil) }
+println(zero)
+
+fn identity(value: T) -> T { value }
+"#;
+    expect_output(src, "nil\nnil\nnil\n42\n(nil, false)\nz(nil, nil)\n");
+}
+
+#[test]
+fn tuple_assignment_and_loops() {
+    let src = r#"
+var value = (0, true)
+let saved = value
+var count = 0
+while count < 4 {
+    count += 1
+    if count == 2 { continue }
+    let (n, flag) = value
+    value = if flag { (n + 1, false) } else { (n + 2, true) }
+    if count == 4 { break }
+}
+println(value)
+println(saved)
+var other = value
+value = (99, true)
+other = other
+println(other)
+println(value)
+"#;
+    expect_output(src, "(4, false)\n(0, true)\n(4, false)\n(99, true)\n");
+}
+
+#[test]
+fn tuple_evaluation_order_and_returns() {
+    let src = r#"
+let _ = (print('a'), { print('b'); 2 }, (print('c'), print('d')))
+println('!')
+println(make(true))
+println(make(false))
+println(guard(true))
+println(guard(false))
+
+fn make(early: bool) -> (int, int) {
+    let _ = ({ print('x'); 1 }, {
+        if early { return (7, 8) }
+        print('y')
+        2
+    }, { print('z'); 3 })
+    (9, 10)
+}
+fn guard(flag: bool) -> (int, int) {
+    let value = if flag { (1, 2) } else { return (3, 4) }
+    if flag { return value } else { return (5, 6) }
+}
+"#;
+    expect_output(src, "abcd!\nx(7, 8)\nxyz(9, 10)\n(1, 2)\n(3, 4)\n");
+}
+
+#[test]
+fn tuple_large_function_result() {
+    let src = r#"
+let (a, b, c, d, e, f, g, h, i, j) = identity((1, 2, 3, 4, 5, 6, 7, 8, 9, 10))
+println(a + b + c + d + e + f + g + h + i + j)
+
+fn identity(value: T) -> T { value }
+"#;
+    expect_output(src, "55\n");
+}
+
+#[test]
+fn tuple_interfaces_and_diverging_branch() {
+    let src = r#"
+let value = if true { (1, 'x') } else { panic('unreachable') }
+println(value)
+println(value == (1, 'x'))
+println(value != (1, 'y'))
+println((1, 2) < (2, 3))
+let other = if false { exit(1) } else { (false, 2.5) }
+println(other)
+"#;
+    expect_output(src, "(1, x)\ntrue\ntrue\ntrue\n(false, 2.5)\n");
+}
+
+#[test]
 fn hello_world() {
     let src = r#"
 println('hello world')

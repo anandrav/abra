@@ -103,6 +103,7 @@ pub(crate) enum StmtKind {
 #[derive(Debug)]
 pub(crate) struct Pat {
     pub(crate) kind: PatKind,
+    pub(crate) ty: Monotype,
     pub(crate) span: Location,
     pub(crate) id: NodeId,
 }

@@ -143,6 +143,7 @@ impl Translator {
                     params.push(mir::Parameter {
                         pat: mir::Pat {
                             kind: mir::PatKind::Binding(arg.name.v.clone()),
+                            ty: ty.subst(&mono).monotype().unwrap(),
                             span: arg.name.loc.clone(),
                             id,
                         },
@@ -175,7 +176,7 @@ impl Translator {
     ) -> mir::Stmt {
         let kind = match &*stmt.kind {
             StmtKind::Let(_, pat, expr) => {
-                let pat = self.translate_pat(&pat.0, st);
+                let pat = self.translate_pat(&pat.0, st, mono);
                 let expr = self.translate_expr(expr, st, mono);
                 mir::StmtKind::Let(pat, expr.into())
             }
@@ -406,7 +407,12 @@ impl Translator {
                 let signature = self.get_ty(mono, func_node).unwrap();
                 self.translate_func_call(decl, translated_args, signature, st)
             }
-            ExprKind::Tuple(_elems) => unimplemented!(),
+            ExprKind::Tuple(elems) => mir::ExprKind::Tuple(
+                elems
+                    .iter()
+                    .map(|elem| self.translate_expr(elem, st, mono).into())
+                    .collect(),
+            ),
             ExprKind::MemberAccess(_, _) => unimplemented!(),
             ExprKind::MemberAccessLeadingDot(_) => unimplemented!(),
             ExprKind::IndexAccess(_, _) => unimplemented!(),
@@ -482,7 +488,12 @@ impl Translator {
         id
     }
 
-    fn translate_pat(&self, pat: &Rc<Pat>, st: &mut TranslatorState) -> mir::Pat {
+    fn translate_pat(
+        &self,
+        pat: &Rc<Pat>,
+        st: &mut TranslatorState,
+        mono: &MonomorphEnv,
+    ) -> mir::Pat {
         let id = NodeId::new();
 
         let kind = match &*pat.kind {
@@ -500,7 +511,7 @@ impl Translator {
             PatKind::Tuple(elems) => mir::PatKind::Tuple(
                 elems
                     .iter()
-                    .map(|_p| self.translate_pat(pat, st).into())
+                    .map(|p| self.translate_pat(p, st, mono).into())
                     .collect(),
             ),
             PatKind::Struct(_, _) => unimplemented!(),
@@ -509,6 +520,7 @@ impl Translator {
 
         mir::Pat {
             kind,
+            ty: self.get_ty(mono, pat.node()).unwrap().monotype().unwrap(),
             span: pat.loc.clone(),
             id,
         }
