@@ -806,6 +806,39 @@ println(match nil { nil -> (nil, nil) })
 }
 
 #[test]
+fn unwrap_values_and_custom_implementation() {
+    let src = r#"
+fn extract(value: option<T>) { value! }
+println(option.some(7)!)
+let ok: result<(int, bool), string> = .ok((9, true))
+println(ok!)
+println(extract(option.some((1, nil))))
+println(option.some(nil)!)
+type Box<T> = { value: T }
+implement Unwrap for Box<T> {
+    fn unwrap(self) -> T { self.value }
+}
+println(Box('custom')!)
+var calls = 0
+println({ calls += 1; option.some(5) }!)
+println(calls)
+"#;
+    expect_output(src, "7\n(9, true)\n(1, nil)\nnil\ncustom\n5\n1\n");
+}
+
+#[test]
+fn unwrap_failures() {
+    expect_error(
+        "let value: option<int> = .none\nvalue!",
+        "panic: `cannot unwrap option.none`\n",
+    );
+    expect_error(
+        "let value: result<int, int> = .err(42)\nvalue!",
+        "panic: `cannot unwrap result.err: 42`\n",
+    );
+}
+
+#[test]
 fn functions_arithmetic() {
     let src = r#"
 let x = add(2, 3)

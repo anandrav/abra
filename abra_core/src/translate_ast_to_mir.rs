@@ -512,7 +512,19 @@ impl Translator {
                     element_ty: args[0].monotype().unwrap(),
                 }
             }
-            ExprKind::Unwrap(_) => unimplemented!(),
+            ExprKind::Unwrap(inner) => {
+                let signature = Type::Function(
+                    vec![self.get_ty(mono, inner.node()).unwrap()],
+                    self.get_ty(mono, expr.node()).unwrap().into(),
+                );
+                let id = self.interface_method_id(
+                    &self.statics.get_iface_decl("prelude.Unwrap"),
+                    0,
+                    signature,
+                    st,
+                );
+                mir::ExprKind::FuncCall(id, vec![self.translate_expr(inner, st, mono)])
+            }
             ExprKind::Try(_) => unimplemented!(),
             ExprKind::TaskBlock(_) => unimplemented!(),
         };
