@@ -839,6 +839,76 @@ fn unwrap_failures() {
 }
 
 #[test]
+fn try_option_and_result() {
+    let src = r#"
+fn option_value(value: option<int>) -> option<int> {
+    let n = { print('eval '); value }?
+    print('continued ')
+    .some(n + 1)
+}
+println(option_value(.some(4)))
+println(option_value(.none))
+fn result_value(value: result<(int, void), string>) -> result<int, string> {
+    let (n, _) = value?
+    .ok(n + 1)
+}
+println(result_value(.ok((4, nil))))
+println(result_value(.err('bad')))
+fn nested(value: option<option<T>>) -> option<T> {
+    .some((value?)?)
+}
+println(nested(option.some(option.some((7, true)))))
+let inner_none: option<option<int>> = option.some(option.none)
+println(nested(inner_none))
+let outer_none: option<option<int>> = option.none
+println(nested(outer_none))
+fn unit(value: option<void>) -> option<void> {
+    value?
+    .some(nil)
+}
+println(unit(.some(nil)))
+println(unit(.none))
+"#;
+    expect_output(
+        src,
+        "eval continued some(5)\neval none\nok(5)\nerr(bad)\nsome((7, true))\nnone\nnone\nsome(nil)\nnone\n",
+    );
+}
+
+#[test]
+fn try_custom_residual_conversion() {
+    let src = r#"
+type Step<T> = Value(T) | Stop((int, string))
+implement Try for Step<T> {
+    fn branch(self) -> ControlFlow<(int, string), T> {
+        print('branch ')
+        match self {
+            .Value(value) -> .Continue(value)
+            .Stop(error) -> .Break(error)
+        }
+    }
+    fn from_residual(error: (int, string)) -> Step<T> {
+        print('residual ')
+        let (code, message) = error
+        .Stop((code + 1, message .. '!'))
+    }
+}
+fn convert(value: Step<int>) -> Step<(int, bool)> {
+    .Value((value?, { print('tail '); true }))
+}
+match convert(.Value(4)) {
+    .Value(value) -> println(value)
+    .Stop(_) -> panic('unexpected failure')
+}
+match convert(.Stop((7, 'bad'))) {
+    .Value(_) -> panic('unexpected success')
+    .Stop(error) -> println(error)
+}
+"#;
+    expect_output(src, "branch tail (4, true)\nbranch residual (8, bad!)\n");
+}
+
+#[test]
 fn functions_arithmetic() {
     let src = r#"
 let x = add(2, 3)

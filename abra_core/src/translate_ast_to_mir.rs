@@ -1,6 +1,6 @@
 use crate::ast::{
     AssignOperator, AstNode, BinaryOperator, Expr, ExprKind, FileAst, FuncDef, InterfaceDef,
-    ItemKind, NodeId, Pat, PatKind, PatStructFields, PatVariantData, Stmt, StmtKind,
+    ItemKind, Location, NodeId, Pat, PatKind, PatStructFields, PatVariantData, Stmt, StmtKind,
 };
 use crate::intrinsic::IntrinsicOperation;
 use crate::mir;
@@ -525,7 +525,55 @@ impl Translator {
                 );
                 mir::ExprKind::FuncCall(id, vec![self.translate_expr(inner, st, mono)])
             }
-            ExprKind::Try(_) => unimplemented!(),
+            ExprKind::Try(inner) => {
+                let iface = self.statics.get_iface_decl("prelude.Try");
+                let branch_signature =
+                    self.statics.tried_expr_fn_branch_types[&inner.id].subst(mono);
+                let residual_signature =
+                    self.statics.tried_expr_fn_from_residual_types[&inner.id].subst(mono);
+                let Type::Function(_, branch_ty) = &branch_signature else { unreachable!() };
+                let Type::Nominal(_, args) = &**branch_ty else { unreachable!() };
+                let branch_ty = branch_ty.monotype().unwrap();
+                let (residual_pat, residual) =
+                    temporary_binding("try_residual", args[0].monotype().unwrap(), &expr.loc, st);
+                let (output_pat, output) =
+                    temporary_binding("try_output", args[1].monotype().unwrap(), &expr.loc, st);
+                let branch_id = self.interface_method_id(&iface, 0, branch_signature, st);
+                let residual_id = self.interface_method_id(&iface, 1, residual_signature, st);
+                let branch = mir::Expr {
+                    kind: mir::ExprKind::FuncCall(
+                        branch_id,
+                        vec![self.translate_expr(inner, st, mono)],
+                    ),
+                    span: expr.loc.clone(),
+                    id: NodeId::new(),
+                };
+                let failure = mir::StmtKind::Return(Some(Box::new(mir::Expr {
+                    kind: mir::ExprKind::FuncCall(residual_id, vec![residual]),
+                    span: expr.loc.clone(),
+                    id: NodeId::new(),
+                })));
+                let success = mir::StmtKind::Expr(output.into());
+                let arms = [(0, residual_pat, failure), (1, output_pat, success)]
+                    .into_iter()
+                    .map(|(tag, pat, kind)| mir::MatchArm {
+                        pat: mir::Pat {
+                            kind: mir::PatKind::Variant {
+                                tag,
+                                fields: vec![pat.into()],
+                            },
+                            ty: branch_ty.clone(),
+                            span: expr.loc.clone(),
+                            id: NodeId::new(),
+                        },
+                        body: mir::Stmt {
+                            kind,
+                            span: expr.loc.clone(),
+                        },
+                    })
+                    .collect();
+                mir::ExprKind::Match(branch.into(), arms)
+            }
             ExprKind::TaskBlock(_) => unimplemented!(),
         };
 
@@ -742,4 +790,35 @@ impl Translator {
             id,
         }
     }
+}
+
+fn temporary_binding(
+    name: &str,
+    ty: Monotype,
+    span: &Location,
+    st: &mut TranslatorState,
+) -> (mir::Pat, mir::Expr) {
+    // MIR variable lookup still uses AST nodes as binding identities.
+    let source = Rc::new(Pat {
+        kind: PatKind::Binding(name.to_owned()).into(),
+        loc: span.clone(),
+        id: NodeId::new(),
+    });
+    let pat_id = NodeId::new();
+    let expr_id = NodeId::new();
+    st.mir_context.resolution_map.insert(pat_id, source.node());
+    st.mir_context.resolution_map.insert(expr_id, source.node());
+    (
+        mir::Pat {
+            kind: mir::PatKind::Binding(name.to_owned()),
+            ty,
+            span: span.clone(),
+            id: pat_id,
+        },
+        mir::Expr {
+            kind: mir::ExprKind::Variable(name.to_owned()),
+            span: span.clone(),
+            id: expr_id,
+        },
+    )
 }
