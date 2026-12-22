@@ -694,27 +694,8 @@ impl LoweringContext {
             ExprKind::Int(n) => Some(func.builder.ins().iconst(types::I64, *n)),
             ExprKind::Float(n) => Some(func.builder.ins().f64const(n.parse::<f64>().unwrap())),
             ExprKind::Bool(b) => Some(func.builder.ins().iconst(types::I8, i64::from(*b))),
-            ExprKind::String(s) => {
-                let id = if let Some(id) = self.string_literals.get(s) {
-                    *id
-                } else {
-                    let mut bytes = (s.len() as u64).to_ne_bytes().to_vec();
-                    bytes.extend_from_slice(s.as_bytes());
-                    let mut data = DataDescription::new();
-                    data.define(bytes.into_boxed_slice());
-                    data.set_align(8);
-                    let id = self.module.declare_anonymous_data(false, false).unwrap();
-                    self.module.define_data(id, &data).unwrap();
-                    self.string_literals.insert(s.clone(), id);
-                    id
-                };
-                let global = func.data_ref(id, &self.module);
-                Some(
-                    func.builder
-                        .ins()
-                        .symbol_value(self.module.target_config().pointer_type(), global),
-                )
-            }
+            ExprKind::String(s) => Some(self.lower_string(s, func)),
+            ExprKind::Match(value, arms) => return self.lower_match(value, arms, func),
             ExprKind::IfElse(cond, tbranch, ebranch) => {
                 let cond = self.lower_expr(cond, func)?.single();
                 let then_block = func.builder.create_block();
@@ -1199,6 +1180,158 @@ impl LoweringContext {
         ControlFlow::Continue(value.into_iter().collect())
     }
 
+    fn lower_string(&mut self, s: &str, func: &mut FunctionContext) -> Value {
+        let id = if let Some(id) = self.string_literals.get(s) {
+            *id
+        } else {
+            let mut bytes = (s.len() as u64).to_ne_bytes().to_vec();
+            bytes.extend_from_slice(s.as_bytes());
+            let mut data = DataDescription::new();
+            data.define(bytes.into_boxed_slice());
+            data.set_align(8);
+            let id = self.module.declare_anonymous_data(false, false).unwrap();
+            self.module.define_data(id, &data).unwrap();
+            self.string_literals.insert(s.to_owned(), id);
+            id
+        };
+        let global = func.data_ref(id, &self.module);
+        func.builder
+            .ins()
+            .symbol_value(self.module.target_config().pointer_type(), global)
+    }
+
+    fn lower_match(
+        &mut self,
+        value: &Expr,
+        arms: &[mir::MatchArm],
+        func: &mut FunctionContext,
+    ) -> ControlFlow<(), ValueSeq> {
+        let value = self.lower_expr(value, func)?;
+        let merge_block = func.builder.create_block();
+        let mut has_result = false;
+        for arm in arms {
+            let next_arm = func.builder.create_block();
+            self.lower_pattern(&arm.pat, &value, next_arm, func);
+            if let ControlFlow::Continue(values) = self.lower_stmt(&arm.body, func) {
+                if !has_result {
+                    for &value in values.iter() {
+                        let ty = func.builder.func.dfg.value_type(value);
+                        func.builder.append_block_param(merge_block, ty);
+                    }
+                    has_result = true;
+                }
+                let args: Vec<_> = values.iter().copied().map(ir::BlockArg::from).collect();
+                func.builder.ins().jump(merge_block, &args);
+            }
+            func.builder.switch_to_block(next_arm);
+            func.builder.seal_block(next_arm);
+        }
+        // Exhaustiveness checking guarantees that every valid value matches an arm.
+        func.builder.ins().trap(ir::TrapCode::unwrap_user(1));
+        func.builder.seal_block(merge_block);
+        if !has_result {
+            return ControlFlow::Break(());
+        }
+        func.builder.switch_to_block(merge_block);
+        ControlFlow::Continue(func.builder.block_params(merge_block).to_vec().into())
+    }
+
+    fn lower_pattern(
+        &mut self,
+        pat: &mir::Pat,
+        values: &ValueSeq<impl AsRef<[Value]>>,
+        failure: Block,
+        func: &mut FunctionContext,
+    ) {
+        let condition = match &pat.kind {
+            PatKind::Wildcard | PatKind::Void => return,
+            PatKind::Binding(_) => {
+                self.bind_variable(pat, values, func);
+                return;
+            }
+            PatKind::Int(n) => func
+                .builder
+                .ins()
+                .icmp_imm_s(IntCC::Equal, values.single(), *n),
+            PatKind::Bool(b) => {
+                func.builder
+                    .ins()
+                    .icmp_imm_s(IntCC::Equal, values.single(), i64::from(*b))
+            }
+            PatKind::Float(n) => {
+                let literal = func.builder.ins().f64const(n.parse::<f64>().unwrap());
+                func.builder
+                    .ins()
+                    .fcmp(FloatCC::Equal, values.single(), literal)
+            }
+            PatKind::Str(s) => {
+                let literal = self.lower_string(s, func);
+                let callee =
+                    func.function_ref(self.intrinsic_funcs.compare_strings, &mut self.module);
+                let call = func.builder.ins().call(callee, &[values.single(), literal]);
+                let result = func.builder.inst_results(call)[0];
+                func.builder.ins().icmp_imm_s(IntCC::Equal, result, 0)
+            }
+            PatKind::Tuple(fields) => {
+                let mut offset = 0;
+                for field in fields {
+                    let end = offset + self.lower_types(&field.ty).len();
+                    self.lower_pattern(field, &values.slice(offset..end), failure, func);
+                    offset = end;
+                }
+                return;
+            }
+            PatKind::Struct(fields) | PatKind::Variant { fields, .. } => {
+                let pointer = values.single();
+                let mut offset = if let PatKind::Variant { tag, .. } = &pat.kind {
+                    let value =
+                        func.builder
+                            .ins()
+                            .load(types::I64, ir::MemFlagsData::new(), pointer, 0);
+                    let matches = func.builder.ins().icmp_imm_s(
+                        IntCC::Equal,
+                        value,
+                        i64::try_from(*tag).unwrap(),
+                    );
+                    self.branch_pattern(matches, failure, func);
+                    8
+                } else {
+                    0
+                };
+                for field in fields {
+                    let types = self.lower_types(&field.ty);
+                    let values = self.load_components(pointer, offset, &types, func);
+                    self.lower_pattern(field, &values, failure, func);
+                    offset += types.len() * 8;
+                }
+                return;
+            }
+            PatKind::Or(left, right) => {
+                let right_block = func.builder.create_block();
+                let success_block = func.builder.create_block();
+                self.lower_pattern(left, values, right_block, func);
+                func.builder.ins().jump(success_block, &[]);
+                func.builder.switch_to_block(right_block);
+                func.builder.seal_block(right_block);
+                self.lower_pattern(right, values, failure, func);
+                func.builder.ins().jump(success_block, &[]);
+                func.builder.switch_to_block(success_block);
+                func.builder.seal_block(success_block);
+                return;
+            }
+        };
+        self.branch_pattern(condition, failure, func);
+    }
+
+    fn branch_pattern(&self, condition: Value, failure: Block, func: &mut FunctionContext) {
+        let success = func.builder.create_block();
+        func.builder
+            .ins()
+            .brif(condition, success, &[], failure, &[]);
+        func.builder.switch_to_block(success);
+        func.builder.seal_block(success);
+    }
+
     fn lower_stmts(
         &mut self,
         statements: &[Stmt],
@@ -1220,16 +1353,19 @@ impl LoweringContext {
         match &pat.kind {
             PatKind::Binding(_) => {
                 let node = self.mir_context.resolution_map[&pat.id].clone();
-                let variables = values
-                    .iter()
-                    .map(|&value| {
-                        let ty = func.builder.func.dfg.value_type(value);
-                        let variable = func.builder.declare_var(ty);
-                        func.builder.def_var(variable, value);
-                        variable
-                    })
-                    .collect();
-                func.variables.insert(node, variables);
+                // Alternatives bind the same variable along different control-flow paths.
+                let variables = func.variables.entry(node).or_insert_with(|| {
+                    values
+                        .iter()
+                        .map(|&value| {
+                            let ty = func.builder.func.dfg.value_type(value);
+                            func.builder.declare_var(ty)
+                        })
+                        .collect()
+                });
+                for (&variable, &value) in variables.iter().zip(values.iter()) {
+                    func.builder.def_var(variable, value);
+                }
             }
             PatKind::Tuple(pats) => {
                 let mut offset = 0;

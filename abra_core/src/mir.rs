@@ -59,7 +59,7 @@ pub(crate) enum ExprKind {
     Block(Vec<Stmt>),
     // AnonymousFunction
     IfElse(Box<Expr>, Box<Stmt>, Option<Box<Stmt>>),
-    // Match(Box<Expr>, Vec<Box<MatchArm>>), // replace this with a switch?
+    Match(Box<Expr>, Vec<MatchArm>),
     Unop(PrefixOp, Box<Expr>),
     FuncCall(u32 /*function id */, Vec<Expr>),
     Intrinsic(IntrinsicOperation, Vec<Expr>, Monotype),
@@ -106,6 +106,12 @@ pub(crate) struct Stmt {
 }
 
 #[derive(Debug)]
+pub(crate) struct MatchArm {
+    pub(crate) pat: Pat,
+    pub(crate) body: Stmt,
+}
+
+#[derive(Debug)]
 pub(crate) enum StmtKind {
     Let(Pat, Box<Expr>),
     Assign(Box<Expr>, Box<Expr>),
@@ -134,7 +140,7 @@ pub(crate) struct Pat {
 pub(crate) enum PatKind {
     Wildcard,
     Binding(String),
-    // Variant
+    Variant { tag: usize, fields: Vec<Box<Pat>> },
     Void,
     Int(AbraInt),
     Float(String),
@@ -142,6 +148,7 @@ pub(crate) enum PatKind {
     Str(String),
     Tuple(Vec<Box<Pat>>),
     Struct(Vec<Box<Pat>>),
+    Or(Box<Pat>, Box<Pat>),
 }
 
 /*

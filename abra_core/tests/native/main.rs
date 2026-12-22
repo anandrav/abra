@@ -706,6 +706,106 @@ println(early_iterable())
 }
 
 #[test]
+fn match_literals_and_arm_order() {
+    let src = r#"
+fn classify(n: int) {
+    match n {
+        7 -> 'seven'
+        1 | 2 -> 'small'
+        value -> 'other ' .. value
+    }
+}
+for n in [7, 1, 2, -7] { println(classify(n)) }
+var calls = 0
+println(match { calls += 1; (1.5, true, 'hello', nil) } {
+    (0.0, _, _, _) -> panic('unselected arm')
+    (_, false, _, _) -> panic('unselected arm')
+    (_, _, 'other', _) -> panic('unselected arm')
+    (1.5, true, 'hello', nil) -> 'matched'
+    _ -> 'fallback'
+})
+println(calls)
+println(match (2.0, false, 'goodbye', nil) {
+    (1.5, true, 'hello', nil) -> 'wrong'
+    _ -> 'fallback'
+})
+"#;
+    expect_output(src, "seven\nsmall\nsmall\nother -7\nmatched\n1\nfallback\n");
+}
+
+#[test]
+fn match_nested_and_alternative_bindings() {
+    let src = r#"
+type Event<T> = Data(payload: T, unit: void, count: int) | Empty
+type Box<T> = { value: T }
+fn describe(box: Box<option<Event<T ToString>>>) {
+    match box {
+        Box(value = .some(.Data(count = 0, payload = _, unit = nil))) -> 'zero'
+        Box(value = .some(.Data(unit = _, payload = value, count = n))) -> value .. ':' .. n
+        Box(.some(.Empty)) | Box(.none) -> 'empty'
+    }
+}
+println(describe(Box(option.some(Event.Data((2.5, true), nil, 3)))))
+println(describe(Box(option.some(Event.Data(9, nil, 0)))))
+let empty: Box<option<Event<int>>> = Box(option.some(Event.Empty))
+let none: Box<option<Event<int>>> = Box(option.none)
+println(describe(empty))
+println(describe(none))
+type Pair = Left(int, int) | Right(int, int)
+fn swap(value: Pair) {
+    match value { .Left(x, y) | .Right(y, x) -> (x, y) }
+}
+println(swap(.Left(3, 7)))
+println(swap(.Right(3, 7)))
+println(match ((0, 7), false) {
+    ((x, 0) | (0, x), true) -> x + 100
+    ((0, x) | (x, 0), false) -> x
+    _ -> -1
+})
+println(option.some((9, nil)).unwrap())
+"#;
+    expect_output(
+        src,
+        "(2.5, true):3\nzero\nempty\nempty\n(3, 7)\n(7, 3)\n7\n(9, nil)\n",
+    );
+}
+
+#[test]
+fn match_control_flow() {
+    let src = r#"
+fn choose(flag: bool) {
+    match flag {
+        true -> return (7, nil)
+        false -> (9, nil)
+    }
+}
+fn all_return(flag: bool) {
+    match flag { true -> return 1, false -> return 2 }
+}
+fn early() {
+    match { return 3; true } { true -> 0, false -> 1 }
+}
+println(choose(true))
+println(choose(false))
+println(all_return(true))
+println(all_return(false))
+println(early())
+var total = 0
+for n in 5 {
+    match n {
+        0 -> continue
+        3 -> break
+        n -> total += n
+    }
+}
+println(total)
+println(match true { true -> nil, false -> nil })
+println(match nil { nil -> (nil, nil) })
+"#;
+    expect_output(src, "(7, nil)\n(9, nil)\n1\n2\n3\n3\nnil\n(nil, nil)\n");
+}
+
+#[test]
 fn functions_arithmetic() {
     let src = r#"
 let x = add(2, 3)

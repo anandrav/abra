@@ -1,6 +1,6 @@
 use crate::ast::{
     AssignOperator, AstNode, BinaryOperator, Expr, ExprKind, FileAst, FuncDef, InterfaceDef,
-    ItemKind, NodeId, Pat, PatKind, PatStructFields, Stmt, StmtKind,
+    ItemKind, NodeId, Pat, PatKind, PatStructFields, PatVariantData, Stmt, StmtKind,
 };
 use crate::intrinsic::IntrinsicOperation;
 use crate::mir;
@@ -326,7 +326,15 @@ impl Translator {
                     .as_ref()
                     .map(|branch| self.translate_stmt(branch, st, mono).into()),
             ),
-            ExprKind::Match(_, _) => unimplemented!(),
+            ExprKind::Match(value, arms) => mir::ExprKind::Match(
+                self.translate_expr(value, st, mono).into(),
+                arms.iter()
+                    .map(|arm| mir::MatchArm {
+                        pat: self.translate_pat(&arm.pat, st, mono),
+                        body: self.translate_stmt(&arm.stmt, st, mono),
+                    })
+                    .collect(),
+            ),
             ExprKind::Block(stmts) => mir::ExprKind::Block(
                 stmts
                     .iter()
@@ -631,7 +639,45 @@ impl Translator {
                 self.forward_name_resolution(pat.id, id, st);
                 mir::PatKind::Binding(s.clone())
             }
-            PatKind::Variant(_, _, _) => unimplemented!(),
+            PatKind::Variant(_, name, data) => {
+                let Declaration::EnumVariant { e, variant } =
+                    &self.statics.resolution_map[&name.id]
+                else {
+                    unreachable!()
+                };
+                let fields = match data {
+                    None => Vec::new(),
+                    Some(PatVariantData::Positional(inner)) => {
+                        if e.variants[*variant].fields.len() == 1 {
+                            vec![inner.clone()]
+                        } else {
+                            let PatKind::Tuple(fields) = &*inner.kind else { unreachable!() };
+                            fields.clone()
+                        }
+                    }
+                    Some(PatVariantData::Named(fields)) => e.variants[*variant]
+                        .fields
+                        .iter()
+                        .map(|field| {
+                            fields
+                                .iter()
+                                .find(|(name, _)| {
+                                    Some(&name.v) == field.name.as_ref().map(|n| &n.v)
+                                })
+                                .unwrap()
+                                .1
+                                .clone()
+                        })
+                        .collect(),
+                };
+                mir::PatKind::Variant {
+                    tag: *variant,
+                    fields: fields
+                        .iter()
+                        .map(|field| self.translate_pat(field, st, mono).into())
+                        .collect(),
+                }
+            }
             PatKind::Void => mir::PatKind::Void,
             PatKind::Int(n) => mir::PatKind::Int(*n),
             PatKind::Float(f) => mir::PatKind::Float(f.clone()),
@@ -671,7 +717,10 @@ impl Translator {
                         .collect(),
                 )
             }
-            PatKind::Or(_, _) => unimplemented!(),
+            PatKind::Or(left, right) => mir::PatKind::Or(
+                self.translate_pat(left, st, mono).into(),
+                self.translate_pat(right, st, mono).into(),
+            ),
         };
 
         mir::Pat {
