@@ -1343,6 +1343,50 @@ impl LoweringContext {
                 func.builder.seal_block(exit_block);
                 Vec::new()
             }
+            StmtKind::ForLoop {
+                pat,
+                iterator_init,
+                next_func,
+                body,
+            } => {
+                let iterator = self.lower_expr(iterator_init, func)?;
+                let condition_block = func.builder.create_block();
+                let body_block = func.builder.create_block();
+                let exit_block = func.builder.create_block();
+                func.builder.ins().jump(condition_block, &[]);
+
+                func.builder.switch_to_block(condition_block);
+                let next_func = self.function_declarations[*next_func as usize].func_id;
+                let callee = func.function_ref(next_func, &mut self.module);
+                let call = func.builder.ins().call(callee, iterator.as_slice());
+                let option = func.builder.inst_results(call)[0];
+                // option.some has tag 0, followed by its payload in eight-byte slots.
+                let tag = func
+                    .builder
+                    .ins()
+                    .load(types::I64, ir::MemFlagsData::new(), option, 0);
+                let is_some = func.builder.ins().icmp_imm_s(IntCC::Equal, tag, 0);
+                func.builder
+                    .ins()
+                    .brif(is_some, body_block, &[], exit_block, &[]);
+
+                func.builder.switch_to_block(body_block);
+                func.builder.seal_block(body_block);
+                let types = self.lower_types(&pat.ty);
+                let values = self.load_components(option, 8, &types, func);
+                self.bind_variable(pat, &values, func);
+                func.loop_blocks.push((condition_block, exit_block));
+                let body_result = self.lower_stmts(body, func);
+                func.loop_blocks.pop();
+                if body_result.is_continue() {
+                    func.builder.ins().jump(condition_block, &[]);
+                }
+                func.builder.seal_block(condition_block);
+
+                func.builder.switch_to_block(exit_block);
+                func.builder.seal_block(exit_block);
+                Vec::new()
+            }
         };
         ControlFlow::Continue(value.into())
     }

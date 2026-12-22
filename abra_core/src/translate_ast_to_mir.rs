@@ -1,6 +1,6 @@
 use crate::ast::{
-    AssignOperator, AstNode, BinaryOperator, Expr, ExprKind, FileAst, FuncDef, ItemKind, NodeId,
-    Pat, PatKind, PatStructFields, Stmt, StmtKind,
+    AssignOperator, AstNode, BinaryOperator, Expr, ExprKind, FileAst, FuncDef, InterfaceDef,
+    ItemKind, NodeId, Pat, PatKind, PatStructFields, Stmt, StmtKind,
 };
 use crate::intrinsic::IntrinsicOperation;
 use crate::mir;
@@ -239,7 +239,37 @@ impl Translator {
                     .map(|stmt| self.translate_stmt(stmt, st, mono))
                     .collect(),
             ),
-            StmtKind::ForLoop(_, _, _) => unimplemented!(),
+            StmtKind::ForLoop(pat, iterable, statements) => {
+                let iterable = self.translate_expr(iterable, st, mono);
+                let make_iterator = self.translate_func_call(
+                    &self
+                        .statics
+                        .root_namespace
+                        .get_declaration("prelude.Iterable.make_iterator"),
+                    vec![iterable],
+                    self.statics.for_loop_make_iterator_types[&stmt.id].subst(mono),
+                    st,
+                );
+                let next_func = self.interface_method_id(
+                    &self.statics.get_iface_decl("prelude.Iterator"),
+                    0,
+                    self.statics.for_loop_next_types[&stmt.id].subst(mono),
+                    st,
+                );
+                mir::StmtKind::ForLoop {
+                    pat: self.translate_pat(pat, st, mono),
+                    iterator_init: Box::new(mir::Expr {
+                        kind: make_iterator,
+                        span: stmt.loc.clone(),
+                        id: NodeId::new(),
+                    }),
+                    next_func,
+                    body: statements
+                        .iter()
+                        .map(|stmt| self.translate_stmt(stmt, st, mono))
+                        .collect(),
+                }
+            }
         };
 
         mir::Stmt {
@@ -508,22 +538,7 @@ impl Translator {
                 iface,
                 method_index,
             } => {
-                // TODO: this was always hairy and it still is lol
-                let method_signature = self
-                    .statics
-                    .solution_of_node(iface.methods[*method_index].name.node())
-                    .unwrap();
-                let interface_types = MonomorphEnv::empty();
-                interface_types.update(&method_signature, &signature);
-                let impl_ty = interface_types
-                    .lookup(&PolytypeDeclaration::InterfaceSelf(iface.clone()))
-                    .unwrap();
-                let implementation = self
-                    .statics
-                    .get_iface_impl_for_type(&impl_ty.key(), iface)
-                    .unwrap();
-                let method = &implementation.methods[*method_index];
-                let id = self.function_id(method, signature, st);
+                let id = self.interface_method_id(iface, *method_index, signature, st);
                 mir::ExprKind::FuncCall(id, args)
             }
             Declaration::Intrinsic(op) => {
@@ -532,6 +547,29 @@ impl Translator {
             }
             _ => unimplemented!("{:#?}", &decl),
         }
+    }
+
+    fn interface_method_id(
+        &self,
+        iface: &Rc<InterfaceDef>,
+        method_index: usize,
+        signature: Type,
+        st: &mut TranslatorState,
+    ) -> u32 {
+        let method_signature = self
+            .statics
+            .solution_of_node(iface.methods[method_index].name.node())
+            .unwrap();
+        let interface_types = MonomorphEnv::empty();
+        interface_types.update(&method_signature, &signature);
+        let impl_ty = interface_types
+            .lookup(&PolytypeDeclaration::InterfaceSelf(iface.clone()))
+            .unwrap();
+        let implementation = self
+            .statics
+            .get_iface_impl_for_type(&impl_ty.key(), iface)
+            .unwrap();
+        self.function_id(&implementation.methods[method_index], signature, st)
     }
 
     fn struct_field_types(&self, ty: &Type) -> Vec<Monotype> {

@@ -114,6 +114,12 @@ pub(crate) enum StmtKind {
     Break,
     Return(Option<Box<Expr>>),
     WhileLoop(Box<Expr>, Vec<Stmt>),
+    ForLoop {
+        pat: Pat,
+        iterator_init: Box<Expr>,
+        next_func: u32,
+        body: Vec<Stmt>,
+    },
 }
 
 #[derive(Debug)]

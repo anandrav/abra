@@ -628,6 +628,84 @@ println(value)
 }
 
 #[test]
+fn for_iteration_and_patterns() {
+    let src = r#"
+var sum = 0
+for i in 5 { sum += i }
+println(sum)
+for i in range(-2, 2) { println(i) }
+for _ in 0 { panic('empty integer') }
+let empty: array<int> = []
+for _ in empty { panic('empty array') }
+for (n, (unit, flag)) in [(1, (nil, true))] {
+    println((n, unit, flag))
+}
+type Pair<T> = { value: T, unit: void }
+for Pair(unit = _, value = value) in [Pair(7, nil)] {
+    println(value)
+}
+"#;
+    expect_output(src, "10\n-2\n-1\n0\n1\n(1, nil, true)\n7\n");
+}
+
+#[test]
+fn for_custom_generic_iterable() {
+    let src = r#"
+type Repeated<T> = { value: T, remaining: int, calls: int = 0 }
+implement Iterable for Repeated<T> {
+    fn make_iterator(self) -> Repeated<T> { print('make '); self }
+}
+implement Iterator for Repeated<T> {
+    fn next(self) -> option<T> {
+        self.calls += 1
+        if self.remaining == 0 { .none } else {
+            self.remaining -= 1
+            .some(self.value)
+        }
+    }
+}
+fn consume(xs: Repeated<T>) {
+    var count = 0
+    for _ in xs { count += 1 }
+    count
+}
+let xs = Repeated((3, true), 2)
+println(consume(xs))
+println(xs.calls)
+"#;
+    expect_output(src, "make 2\n3\n");
+}
+
+#[test]
+fn for_control_flow() {
+    let src = r#"
+var sum = 0
+for i in 3 {
+    if i == 1 { continue }
+    for j in 4 {
+        if j == 2 { break }
+        sum += j
+    }
+}
+println(sum)
+fn find(stop: int) {
+    for i in 5 {
+        if i == stop { return i }
+    }
+    -1
+}
+fn early_iterable() {
+    for _ in { return 7; 3 } { panic('unreachable') }
+    0
+}
+println(find(3))
+println(find(9))
+println(early_iterable())
+"#;
+    expect_output(src, "2\n3\n-1\n7\n");
+}
+
+#[test]
 fn functions_arithmetic() {
     let src = r#"
 let x = add(2, 3)
