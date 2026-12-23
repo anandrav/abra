@@ -24,6 +24,7 @@ pub struct LoweringContext {
     intrinsic_funcs: IntrinsicFuncs,
     function_declarations: Vec<FunctionDeclaration>,
     string_literals: HashMap<String, DataId>,
+    static_function_values: HashMap<FuncId, DataId>,
 }
 
 struct FunctionDeclaration {
@@ -32,6 +33,15 @@ struct FunctionDeclaration {
     return_types: Vec<ir::Type>,
     // One Abra parameter can become several Cranelift parameters; these ranges group them under its name.
     parameter_ranges: Vec<Range<usize>>,
+    returns_never: bool,
+}
+
+enum CallTarget {
+    Direct(ir::FuncRef),
+    Indirect {
+        signature: ir::SigRef,
+        address: Value,
+    },
 }
 
 struct ValueSeq<T = Vec<Value>> {
@@ -400,6 +410,7 @@ pub(crate) fn lower(
         intrinsic_funcs,
         function_declarations: vec![],
         string_literals: HashMap::default(),
+        static_function_values: HashMap::default(),
     };
 
     let abra_main = ctx.lower_program(&program);
@@ -486,22 +497,16 @@ impl LoweringContext {
             .iter()
             .chain(std::iter::once(&mir_program.main))
         {
-            let mut sig = self.module.make_signature();
             let return_types = self.lower_types(&func.ret_ty);
-            if return_types.len() > 1 {
-                sig.params.push(AbiParam::special(
-                    self.module.target_config().pointer_type(),
-                    ir::ArgumentPurpose::StructReturn,
-                ));
-            } else if return_types.len() == 1 {
-                sig.returns.push(AbiParam::new(return_types[0]));
-            }
+            let arg_tys: Vec<_> = func.params.iter().map(|param| param.ty.clone()).collect();
+            let sig = self.call_signature(&arg_tys, &func.ret_ty, func.captures.is_some());
             let mut parameter_ranges = Vec::with_capacity(func.params.len());
+            let mut start =
+                usize::from(return_types.len() > 1) + usize::from(func.captures.is_some());
             for param in &func.params {
-                let start = sig.params.len();
-                sig.params
-                    .extend(self.lower_types(&param.ty).into_iter().map(AbiParam::new));
-                parameter_ranges.push(start..sig.params.len());
+                let end = start + self.lower_types(&param.ty).len();
+                parameter_ranges.push(start..end);
+                start = end;
             }
             function_signatures.push(sig);
             let func_id = self
@@ -516,6 +521,7 @@ impl LoweringContext {
                 func_id,
                 return_types,
                 parameter_ranges,
+                returns_never: func.ret_ty == Monotype::Never,
             });
         }
 
@@ -546,6 +552,7 @@ impl LoweringContext {
             Monotype::Float => vec![types::F64],
             Monotype::Bool => vec![types::I8],
             Monotype::String
+            | Monotype::Function(..)
             | Monotype::Nominal(Nominal::Struct(_) | Nominal::Enum(_) | Nominal::Array, _) => {
                 vec![self.module.target_config().pointer_type()]
             }
@@ -572,6 +579,17 @@ impl LoweringContext {
         {
             function_context.return_area =
                 Some(function_context.builder.block_params(entry_block)[0]);
+        }
+        if let Some(captures) = &func.captures {
+            let index = usize::from(function_context.return_area.is_some());
+            let pointer = function_context.builder.block_params(entry_block)[index];
+            let mut offset = 8;
+            for capture in captures {
+                let types = self.lower_types(&capture.ty);
+                let values = self.load_components(pointer, offset, &types, &mut function_context);
+                self.bind_variable(&capture.pat, &values, &mut function_context);
+                offset += types.len() * 8;
+            }
         }
         for (param_index, param) in func.params.iter().enumerate() {
             let range =
@@ -1137,47 +1155,164 @@ impl LoweringContext {
                     values.extend(self.lower_expr(arg, func)?.iter().copied());
                 }
                 let declaration = &self.function_declarations[*func_id as usize];
-                let return_types = &declaration.return_types;
-                let return_slot = if return_types.len() > 1 {
-                    // TODO: Pack tuple return fields using their sizes and alignment.
-                    let slot = func.builder.create_sized_stack_slot(StackSlotData::new(
-                        StackSlotKind::ExplicitSlot,
-                        u32::try_from(return_types.len() * 8).unwrap(),
-                        3,
-                    ));
-                    let pointer = func.builder.ins().stack_addr(
-                        self.module.target_config().pointer_type(),
-                        slot,
-                        0,
-                    );
-                    values.insert(0, pointer);
-                    Some(slot)
-                } else {
-                    None
-                };
                 let callee = func.function_ref(declaration.func_id, &mut self.module);
-                let call = func.builder.ins().call(callee, &values);
-                let results = if let Some(slot) = return_slot {
-                    return_types
-                        .iter()
-                        .enumerate()
-                        .map(|(index, &ty)| {
-                            func.builder.ins().stack_load(
-                                self.module.target_config().pointer_type(),
-                                ty,
-                                slot,
-                                i32::try_from(index * 8).unwrap(),
-                            )
-                        })
-                        .collect()
+                return self.emit_call(
+                    CallTarget::Direct(callee),
+                    &declaration.return_types,
+                    declaration.returns_never,
+                    values,
+                    func,
+                );
+            }
+            ExprKind::IndirectCall {
+                callee,
+                args,
+                signature,
+            } => {
+                let mut values = Vec::new();
+                for arg in args {
+                    values.extend(self.lower_expr(arg, func)?.iter().copied());
+                }
+                let closure = self.lower_expr(callee, func)?.single();
+                let pointer = self.module.target_config().pointer_type();
+                let address = func
+                    .builder
+                    .ins()
+                    .load(pointer, ir::MemFlagsData::new(), closure, 0);
+                let Monotype::Function(arg_tys, result_ty) = signature else { unreachable!() };
+                let signature = self.call_signature(arg_tys, result_ty, true);
+                let signature = func.builder.import_signature(signature);
+                values.insert(0, closure);
+                return self.emit_call(
+                    CallTarget::Indirect { signature, address },
+                    &self.lower_types(result_ty),
+                    **result_ty == Monotype::Never,
+                    values,
+                    func,
+                );
+            }
+            ExprKind::Closure { func_id, captures } => {
+                let mut values = Vec::new();
+                for capture in captures {
+                    values.extend(self.lower_expr(capture, func)?.iter().copied());
+                }
+                let target = self.function_declarations[*func_id as usize].func_id;
+                let pointer_ty = self.module.target_config().pointer_type();
+                if values.is_empty() {
+                    let data = if let Some(data) = self.static_function_values.get(&target) {
+                        *data
+                    } else {
+                        let mut contents = DataDescription::new();
+                        // Code addresses need relocations, which zero-fill sections cannot hold.
+                        contents.define(vec![0; 8].into_boxed_slice());
+                        contents.set_align(8);
+                        let target_ref = self.module.declare_func_in_data(target, &mut contents);
+                        contents.write_function_addr(0, target_ref);
+                        let data = self.module.declare_anonymous_data(false, false).unwrap();
+                        self.module.define_data(data, &contents).unwrap();
+                        self.static_function_values.insert(target, data);
+                        data
+                    };
+                    let global = func.data_ref(data, &self.module);
+                    Some(func.builder.ins().symbol_value(pointer_ty, global))
                 } else {
-                    func.builder.inst_results(call).to_vec()
-                };
-                return ControlFlow::Continue(results.into());
+                    let callee = func.function_ref(target, &mut self.module);
+                    let address = func.builder.ins().func_addr(pointer_ty, callee);
+                    values.insert(0, address);
+                    let size = func
+                        .builder
+                        .ins()
+                        .iconst(types::I64, i64::try_from(values.len() * 8).unwrap());
+                    let alloc =
+                        func.function_ref(self.intrinsic_funcs.alloc_aggregate, &mut self.module);
+                    let call = func.builder.ins().call(alloc, &[size]);
+                    let pointer = func.builder.inst_results(call)[0];
+                    self.store_components(pointer, 0, &values.into(), func);
+                    Some(pointer)
+                }
             }
             _ => unimplemented!("{:#?}", expr.kind),
         };
         ControlFlow::Continue(value.into_iter().collect())
+    }
+
+    fn call_signature(&self, args: &[Monotype], result: &Monotype, closure: bool) -> Signature {
+        let mut signature = self.module.make_signature();
+        let return_types = self.lower_types(result);
+        if return_types.len() > 1 {
+            signature.params.push(AbiParam::special(
+                self.module.target_config().pointer_type(),
+                ir::ArgumentPurpose::StructReturn,
+            ));
+        } else {
+            signature
+                .returns
+                .extend(return_types.into_iter().map(AbiParam::new));
+        }
+        if closure {
+            signature
+                .params
+                .push(AbiParam::new(self.module.target_config().pointer_type()));
+        }
+        for arg in args {
+            signature
+                .params
+                .extend(self.lower_types(arg).into_iter().map(AbiParam::new));
+        }
+        signature
+    }
+
+    fn emit_call(
+        &self,
+        target: CallTarget,
+        return_types: &[ir::Type],
+        returns_never: bool,
+        mut values: Vec<Value>,
+        func: &mut FunctionContext,
+    ) -> ControlFlow<(), ValueSeq> {
+        let return_slot = if return_types.len() > 1 {
+            let slot = func.builder.create_sized_stack_slot(StackSlotData::new(
+                StackSlotKind::ExplicitSlot,
+                u32::try_from(return_types.len() * 8).unwrap(),
+                3,
+            ));
+            let pointer =
+                func.builder
+                    .ins()
+                    .stack_addr(self.module.target_config().pointer_type(), slot, 0);
+            values.insert(0, pointer);
+            Some(slot)
+        } else {
+            None
+        };
+        let call = match target {
+            CallTarget::Direct(callee) => func.builder.ins().call(callee, &values),
+            CallTarget::Indirect { signature, address } => func
+                .builder
+                .ins()
+                .call_indirect(signature, address, &values),
+        };
+        if returns_never {
+            func.builder.ins().trap(ir::TrapCode::unwrap_user(1));
+            return ControlFlow::Break(());
+        }
+        let results = if let Some(slot) = return_slot {
+            return_types
+                .iter()
+                .enumerate()
+                .map(|(index, &ty)| {
+                    func.builder.ins().stack_load(
+                        self.module.target_config().pointer_type(),
+                        ty,
+                        slot,
+                        i32::try_from(index * 8).unwrap(),
+                    )
+                })
+                .collect()
+        } else {
+            func.builder.inst_results(call).to_vec()
+        };
+        ControlFlow::Continue(results.into())
     }
 
     fn lower_string(&mut self, s: &str, func: &mut FunctionContext) -> Value {

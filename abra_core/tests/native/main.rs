@@ -909,6 +909,128 @@ match convert(.Stop((7, 'bad'))) {
 }
 
 #[test]
+fn function_values() {
+    let src = r#"
+fn add_one(x: int) { x + 1 }
+fn apply(f: int -> int, x: int) { f(x) }
+fn choose(flag: bool) -> int -> int {
+    if flag { add_one } else { x -> x * 2 }
+}
+let offset = 3
+let functions = [add_one, x -> x + offset, x -> x * 2]
+for f in functions { println(apply(f, 5)) }
+var f = add_one
+f = x -> x * 3
+println(f(4))
+println(choose(true)(7))
+println(choose(false)(7))
+type Holder = { f: int -> int }
+let field = Holder(add_one).f
+println(field(8))
+let stringify: int -> string = ToString.str
+println(stringify(42))
+let subtract = subtract_int
+println(subtract(9, 4))
+let push: (array<int>, int) -> void = array.push
+let values = [1]
+push(values, 2)
+println(values)
+let sortable = [3, 1, 2]
+sortable.sort_by_key(x -> -x)
+println(sortable)
+let die = panic
+let value: int = if false { die('unreachable') } else { 9 }
+println(value)
+"#;
+    expect_output(
+        src,
+        "6\n8\n10\n12\n8\n14\n9\n42\n5\n[ 1, 2 ]\n[ 3, 2, 1 ]\n9\n",
+    );
+}
+
+#[test]
+fn closures_capture_values() {
+    let src = r#"
+fn make(base: int) -> int -> int { x -> x + base }
+let add = make(7)
+println(add(3))
+var n = 1
+let read = (x: int) -> n + x
+n = 10
+println(read(0))
+let increment = (x: int) -> { n += x; n }
+println(increment(1))
+println(increment(1))
+println(n)
+let values = [1]
+let append = (x: int) -> values.push(x)
+append(2)
+println(values)
+let selected: option<int> = .some(5)
+let select = (x: int) -> match selected { .some(n) -> n + x, .none -> 0 }
+println(select(2))
+var assigned = 0
+let assign = (x: int) -> { assigned = x }
+assign(9)
+println(assigned)
+"#;
+    expect_output(src, "10\n1\n11\n11\n10\n[ 1, 2 ]\n7\n0\n");
+}
+
+#[test]
+fn closures_nested_and_generic() {
+    let src = r#"
+fn label(value: T ToString) -> int -> string {
+    (n: int) -> value .. ':' .. n
+}
+let number = label(7)
+let word = label('hi')
+println(number(2))
+println(word(3))
+fn nested(value: int) -> int -> int -> int {
+    (x: int) -> (y: int) -> value + x + y
+}
+let add = nested(10)(2)
+println(add(3))
+let outside = 9
+let outer = (x: int) -> {
+    let local = x + 1
+    (y: int) -> local + y + outside
+}
+println(outer(2)(3))
+fn compose(f: int -> int, g: int -> int) -> int -> int {
+    x -> f(g(x))
+}
+let combined = compose(x -> x + 1, x -> x * 2)
+println(combined(4))
+"#;
+    expect_output(src, "7:2\nhi:3\n15\n15\n9\n");
+}
+
+#[test]
+fn closures_calling_convention() {
+    let src = r#"
+fn make_pair(base: (int, float)) -> (void, int, void) -> (int, float) {
+    (a: void, x: int, b: void) -> {
+        let (n, f) = base
+        (n + x, f)
+    }
+}
+fn call_pair(f: (void, int, void) -> (int, float)) { f(nil, 2, nil) }
+println(call_pair(make_pair((10, 2.5))))
+fn make_void(unit: void) -> int -> void { (x: int) -> unit }
+let unit = make_void(nil)
+println(unit(1))
+let early = (x: int) -> { if x > 0 { return x }; 0 }
+println(early(7))
+println(early(0))
+fn factory() -> int -> int { print('callee '); x -> x }
+println(factory()({ print('arg '); 5 }))
+"#;
+    expect_output(src, "(12, 2.5)\nnil\n7\n0\narg callee 5\n");
+}
+
+#[test]
 fn functions_arithmetic() {
     let src = r#"
 let x = add(2, 3)

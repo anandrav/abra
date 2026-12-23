@@ -27,6 +27,8 @@ impl MirContext {
 
 pub(crate) struct Function {
     pub(crate) params: Vec<Parameter>,
+    // Closure entries receive their object before the explicit arguments.
+    pub(crate) captures: Option<Vec<Parameter>>,
     pub(crate) body: Expr,
     pub(crate) ret_ty: Monotype,
     pub(crate) fully_qualified_name: String,
@@ -57,11 +59,19 @@ pub(crate) enum ExprKind {
         element_ty: Monotype,
     },
     Block(Vec<Stmt>),
-    // AnonymousFunction
     IfElse(Box<Expr>, Box<Stmt>, Option<Box<Stmt>>),
     Match(Box<Expr>, Vec<MatchArm>),
     Unop(PrefixOp, Box<Expr>),
     FuncCall(u32 /*function id */, Vec<Expr>),
+    Closure {
+        func_id: u32,
+        captures: Vec<Expr>,
+    },
+    IndirectCall {
+        callee: Box<Expr>,
+        args: Vec<Expr>,
+        signature: Monotype,
+    },
     Intrinsic(IntrinsicOperation, Vec<Expr>, Monotype),
     Tuple(Vec<Box<Expr>>),
     Struct(Vec<Expr>),

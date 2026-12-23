@@ -13,6 +13,8 @@ use std::mem::take;
 use std::rc::Rc;
 use utils::id_set::IdSet;
 
+mod captures;
+
 // TODO: weird to import from bytecode translation stuff, so clean up by putting in a common file later?
 
 pub(crate) struct Translator {
@@ -39,18 +41,33 @@ struct FuncDesc {
 #[derive(Debug, Clone, PartialOrd, Ord, PartialEq, Eq, Hash)]
 enum FuncKind {
     NamedFunc(Rc<FuncDef>),
+    Lambda {
+        expr: Rc<Expr>,
+        captures: Vec<Capture>,
+    },
+    FunctionValue(AstNode),
+}
+
+#[derive(Debug, Clone, PartialOrd, Ord, PartialEq, Eq, Hash)]
+struct Capture {
+    node: AstNode,
+    ty: Type,
 }
 
 impl FuncDesc {
     fn unqualified_name(&self) -> String {
         match &self.kind {
             FuncKind::NamedFunc(f) => f.name.v.clone(),
+            FuncKind::Lambda { .. } => "lambda".to_owned(),
+            FuncKind::FunctionValue(_) => "function_value".to_owned(),
         }
     }
 
     fn fully_qualified_name(&self, ctx: &StaticsContext) -> String {
         match &self.kind {
             FuncKind::NamedFunc(f) => ctx.fully_qualified_names[&f.name.id].clone(),
+            FuncKind::Lambda { expr, .. } => format!("lambda_{}", expr.id),
+            FuncKind::FunctionValue(source) => format!("function_value_{}", source.id()),
         }
     }
 }
@@ -87,6 +104,7 @@ impl Translator {
             };
             mir::Function {
                 params: vec![],
+                captures: None,
                 body,
                 ret_ty: Monotype::Void,
                 fully_qualified_name: "abra_main".to_string(),
@@ -124,47 +142,92 @@ impl Translator {
     }
 
     fn translate_func(&self, desc: &FuncDesc, st: &mut TranslatorState) -> mir::Function {
-        let mono = MonomorphEnv::empty();
-
-        // body
-        match &desc.kind {
-            FuncKind::NamedFunc(def) => {
-                let func_signature = self.statics.solution_of_node(def.name.node()).unwrap();
-                if let Some(overloaded_signature) = &desc.overloaded_signature {
-                    mono.update(&func_signature, overloaded_signature);
-                }
-
-                let SolvedType::Function(arg_tys, ret_ty) = func_signature else { unreachable!() };
-                let mut params = Vec::new();
-                for (index, arg) in def.args.iter().enumerate() {
-                    let ty = &arg_tys[index];
-                    let id = NodeId::new();
-                    st.mir_context.resolution_map.insert(id, arg.name.node());
-                    params.push(mir::Parameter {
-                        pat: mir::Pat {
-                            kind: mir::PatKind::Binding(arg.name.v.clone()),
-                            ty: ty.subst(&mono).monotype().unwrap(),
-                            span: arg.name.loc.clone(),
-                            id,
-                        },
-                        ty: ty.subst(&mono).monotype().unwrap(),
-                    });
-                }
-                let ret_ty = ret_ty.subst(&mono).monotype().unwrap();
-
-                let body = self.translate_expr(&def.body, st, &mono);
-
-                mir::Function {
-                    params,
-                    body,
-                    ret_ty,
-                    fully_qualified_name: format!(
-                        "{}__{}",
-                        desc.fully_qualified_name(&self.statics),
-                        st.func_ids.get_id(desc)
-                    ),
-                }
+        let fully_qualified_name = format!(
+            "{}__{}",
+            desc.fully_qualified_name(&self.statics),
+            st.func_ids.get_id(desc)
+        );
+        if let FuncKind::FunctionValue(source) = &desc.kind {
+            let signature = desc.overloaded_signature.as_ref().unwrap();
+            let Type::Function(arg_tys, ret_ty) = signature else { unreachable!() };
+            let mut params = Vec::new();
+            let mut args = Vec::new();
+            for ty in arg_tys {
+                let ty = ty.monotype().unwrap();
+                let (pat, value) = temporary_binding("argument", ty.clone(), source.location(), st);
+                params.push(mir::Parameter { pat, ty });
+                args.push(value);
             }
+            return mir::Function {
+                params,
+                captures: Some(Vec::new()),
+                body: mir::Expr {
+                    kind: self.translate_func_call(
+                        &self.statics.resolution_map[&source.id()],
+                        args,
+                        signature.clone(),
+                        st,
+                    ),
+                    span: source.location().clone(),
+                    id: NodeId::new(),
+                },
+                ret_ty: ret_ty.monotype().unwrap(),
+                fully_qualified_name,
+            };
+        }
+        let mono = MonomorphEnv::empty();
+        let (args, body, source, captures) = match &desc.kind {
+            FuncKind::NamedFunc(def) => (&def.args, &def.body, def.name.node(), None),
+            FuncKind::Lambda { expr, captures } => {
+                let ExprKind::AnonymousFunction(args, _, body) = &*expr.kind else {
+                    unreachable!()
+                };
+                for capture in captures {
+                    mono.update(
+                        &self.statics.solution_of_node(capture.node.clone()).unwrap(),
+                        &capture.ty,
+                    );
+                }
+                (args, body, expr.node(), Some(captures))
+            }
+            FuncKind::FunctionValue(_) => unreachable!(),
+        };
+        let signature = self.statics.solution_of_node(source).unwrap();
+        if let Some(overloaded_signature) = &desc.overloaded_signature {
+            mono.update(&signature, overloaded_signature);
+        }
+        let SolvedType::Function(arg_tys, ret_ty) = signature else { unreachable!() };
+        let params = args
+            .iter()
+            .zip(arg_tys)
+            .map(|(arg, ty)| {
+                parameter(
+                    &arg.name.v,
+                    arg.name.node(),
+                    ty.subst(&mono).monotype().unwrap(),
+                    st,
+                )
+            })
+            .collect();
+        let captures = captures.map(|captures| {
+            captures
+                .iter()
+                .map(|capture| {
+                    parameter(
+                        "capture",
+                        capture.node.clone(),
+                        capture.ty.monotype().unwrap(),
+                        st,
+                    )
+                })
+                .collect()
+        });
+        mir::Function {
+            params,
+            captures,
+            body: self.translate_expr(body, st, &mono),
+            ret_ty: ret_ty.subst(&mono).monotype().unwrap(),
+            fully_qualified_name,
         }
     }
 
@@ -287,19 +350,21 @@ impl Translator {
         let id = NodeId::new();
 
         let kind = match &*expr.kind {
-            ExprKind::Variable(s) => {
-                if let Declaration::EnumVariant { variant, .. } =
-                    &self.statics.resolution_map[&expr.id]
+            ExprKind::Variable(s) => match &self.statics.resolution_map[&expr.id] {
+                Declaration::Var(_) => {
+                    self.forward_name_resolution(expr.id, id, st);
+                    mir::ExprKind::Variable(s.clone())
+                }
+                Declaration::EnumVariant { variant, .. }
+                    if !matches!(self.get_ty(mono, expr.node()), Some(Type::Function(..))) =>
                 {
                     mir::ExprKind::EnumVariant {
                         tag: *variant,
                         fields: Vec::new(),
                     }
-                } else {
-                    self.forward_name_resolution(expr.id, id, st);
-                    mir::ExprKind::Variable(s.clone())
                 }
-            }
+                _ => self.function_value(expr.node(), self.get_ty(mono, expr.node()).unwrap(), st),
+            },
             ExprKind::Nil => mir::ExprKind::Nil,
             ExprKind::Int(n) => mir::ExprKind::Int(*n),
             ExprKind::Float(f) => mir::ExprKind::Float(f.clone()),
@@ -318,7 +383,33 @@ impl Translator {
                     element_ty: args[0].monotype().unwrap(),
                 }
             }
-            ExprKind::AnonymousFunction(_, _, _) => unimplemented!(),
+            ExprKind::AnonymousFunction(_, _, _) => {
+                let captures: Vec<_> = captures::free_variables(expr, &self.statics)
+                    .into_iter()
+                    .map(|node| Capture {
+                        ty: self.get_ty(mono, node.clone()).unwrap(),
+                        node,
+                    })
+                    .collect();
+                let values = captures
+                    .iter()
+                    .map(|capture| variable(capture.node.clone(), st))
+                    .collect();
+                let func_id = queue_function(
+                    FuncDesc {
+                        kind: FuncKind::Lambda {
+                            expr: expr.clone(),
+                            captures,
+                        },
+                        overloaded_signature: Some(self.get_ty(mono, expr.node()).unwrap()),
+                    },
+                    st,
+                );
+                mir::ExprKind::Closure {
+                    func_id,
+                    captures: values,
+                }
+            }
             ExprKind::IfElse(cond, tbranch, ebranch) => mir::ExprKind::IfElse(
                 self.translate_expr(cond, st, mono).into(),
                 self.translate_stmt(tbranch, st, mono).into(),
@@ -436,9 +527,14 @@ impl Translator {
                 mir::ExprKind::Unop(op.clone(), self.translate_expr(right, st, mono).into())
             }
             ExprKind::FuncCall(func, args) => {
-                let (decl, func_node, receiver) = match &*func.kind {
+                let direct = match &*func.kind {
                     ExprKind::Variable(_) => {
-                        (&self.statics.resolution_map[&func.id], func.node(), None)
+                        let decl = &self.statics.resolution_map[&func.id];
+                        if matches!(decl, Declaration::Var(_)) {
+                            None
+                        } else {
+                            Some((decl, func.node(), None))
+                        }
                     }
                     ExprKind::MemberAccess(receiver, name) => {
                         let receiver = if self.get_ty(mono, receiver.node()).is_some() {
@@ -446,26 +542,35 @@ impl Translator {
                         } else {
                             None
                         };
-                        (
-                            &self.statics.resolution_map[&name.id],
-                            name.node(),
-                            receiver,
-                        )
+                        let decl = &self.statics.resolution_map[&name.id];
+                        if matches!(decl, Declaration::StructField { .. }) {
+                            None
+                        } else {
+                            Some((decl, name.node(), receiver))
+                        }
                     }
                     ExprKind::MemberAccessLeadingDot(name) => {
-                        (&self.statics.resolution_map[&name.id], name.node(), None)
+                        Some((&self.statics.resolution_map[&name.id], name.node(), None))
                     }
-                    _ => unimplemented!("{:#?}", func.kind),
+                    _ => None,
                 };
                 let mut translated_args = Vec::new();
-                if let Some(receiver) = receiver {
+                if let Some((_, _, Some(receiver))) = &direct {
                     translated_args.push(self.translate_expr(receiver, st, mono));
                 }
                 for arg in self.statics.reordered_args(&expr.id, args) {
                     translated_args.push(self.translate_expr(&arg, st, mono));
                 }
-                let signature = self.get_ty(mono, func_node).unwrap();
-                self.translate_func_call(decl, translated_args, signature, st)
+                if let Some((decl, func_node, _)) = direct {
+                    let signature = self.get_ty(mono, func_node).unwrap();
+                    self.translate_func_call(decl, translated_args, signature, st)
+                } else {
+                    mir::ExprKind::IndirectCall {
+                        callee: self.translate_expr(func, st, mono).into(),
+                        args: translated_args,
+                        signature: self.get_ty(mono, func.node()).unwrap().monotype().unwrap(),
+                    }
+                }
             }
             ExprKind::Tuple(elems) => mir::ExprKind::Tuple(
                 elems
@@ -475,10 +580,14 @@ impl Translator {
             ),
             ExprKind::MemberAccess(receiver, name) => {
                 match &self.statics.resolution_map[&name.id] {
-                    Declaration::EnumVariant { variant, .. } => mir::ExprKind::EnumVariant {
-                        tag: *variant,
-                        fields: Vec::new(),
-                    },
+                    Declaration::EnumVariant { variant, .. }
+                        if !matches!(self.get_ty(mono, expr.node()), Some(Type::Function(..))) =>
+                    {
+                        mir::ExprKind::EnumVariant {
+                            tag: *variant,
+                            fields: Vec::new(),
+                        }
+                    }
                     Declaration::StructField { field, .. } => {
                         let receiver_ty = self.get_ty(mono, receiver.node()).unwrap();
                         mir::ExprKind::FieldAccess {
@@ -487,7 +596,11 @@ impl Translator {
                             field_types: self.struct_field_types(&receiver_ty),
                         }
                     }
-                    _ => unimplemented!("native member access: {:?}", expr.kind),
+                    _ => self.function_value(
+                        name.node(),
+                        self.get_ty(mono, expr.node()).unwrap(),
+                        st,
+                    ),
                 }
             }
             ExprKind::MemberAccessLeadingDot(name) => {
@@ -677,12 +790,26 @@ impl Translator {
             kind: FuncKind::NamedFunc(f.clone()),
             overloaded_signature: overload_ty,
         };
-        if let Some(id) = st.func_ids.try_get_id(&desc) {
-            return id;
+        queue_function(desc, st)
+    }
+
+    fn function_value(
+        &self,
+        source: AstNode,
+        signature: Type,
+        st: &mut TranslatorState,
+    ) -> mir::ExprKind {
+        let func_id = queue_function(
+            FuncDesc {
+                kind: FuncKind::FunctionValue(source),
+                overloaded_signature: Some(signature),
+            },
+            st,
+        );
+        mir::ExprKind::Closure {
+            func_id,
+            captures: Vec::new(),
         }
-        let id = st.func_ids.insert(desc.clone());
-        st.func_queue.push(desc);
-        id
     }
 
     fn translate_pat(
@@ -789,6 +916,41 @@ impl Translator {
             span: pat.loc.clone(),
             id,
         }
+    }
+}
+
+fn queue_function(desc: FuncDesc, st: &mut TranslatorState) -> u32 {
+    if let Some(id) = st.func_ids.try_get_id(&desc) {
+        return id;
+    }
+    let id = st.func_ids.insert(desc.clone());
+    st.func_queue.push(desc);
+    id
+}
+
+fn parameter(name: &str, node: AstNode, ty: Monotype, st: &mut TranslatorState) -> mir::Parameter {
+    let id = NodeId::new();
+    let span = node.location().clone();
+    st.mir_context.resolution_map.insert(id, node);
+    mir::Parameter {
+        pat: mir::Pat {
+            kind: mir::PatKind::Binding(name.to_owned()),
+            ty: ty.clone(),
+            span,
+            id,
+        },
+        ty,
+    }
+}
+
+fn variable(node: AstNode, st: &mut TranslatorState) -> mir::Expr {
+    let id = NodeId::new();
+    let span = node.location().clone();
+    st.mir_context.resolution_map.insert(id, node);
+    mir::Expr {
+        kind: mir::ExprKind::Variable("capture".to_owned()),
+        span,
+        id,
     }
 }
 
