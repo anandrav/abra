@@ -213,7 +213,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.native {
         let output_file = match args.output {
             Some(s) => PathBuf::new().join(s),
-            None => PathBuf::new().join(main_file_name).with_extension("out"),
+            None => PathBuf::new().join(main_file_name).with_extension(""),
         };
         match abra_core::compile_to_native(
             main_file_name,
