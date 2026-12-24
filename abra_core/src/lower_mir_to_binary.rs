@@ -1203,7 +1203,11 @@ impl LoweringContext {
             ExprKind::Closure { func_id, captures } => {
                 let mut values = Vec::new();
                 for capture in captures {
-                    values.extend(self.lower_expr(capture, func)?.iter().copied());
+                    values.extend(
+                        func.variables[capture]
+                            .iter()
+                            .map(|&variable| func.builder.use_var(variable)),
+                    );
                 }
                 let target = self.function_declarations[*func_id as usize].func_id;
                 let pointer_ty = self.module.target_config().pointer_type();

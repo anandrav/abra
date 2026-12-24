@@ -384,31 +384,24 @@ impl Translator {
                 }
             }
             ExprKind::AnonymousFunction(_, _, _) => {
-                let captures: Vec<_> = captures::free_variables(expr, &self.statics)
-                    .into_iter()
-                    .map(|node| Capture {
-                        ty: self.get_ty(mono, node.clone()).unwrap(),
-                        node,
-                    })
-                    .collect();
-                let values = captures
-                    .iter()
-                    .map(|capture| variable(capture.node.clone(), st))
-                    .collect();
+                let captures = captures::free_variables(expr, &self.statics);
                 let func_id = queue_function(
                     FuncDesc {
                         kind: FuncKind::Lambda {
                             expr: expr.clone(),
-                            captures,
+                            captures: captures
+                                .iter()
+                                .map(|node| Capture {
+                                    ty: self.get_ty(mono, node.clone()).unwrap(),
+                                    node: node.clone(),
+                                })
+                                .collect(),
                         },
                         overloaded_signature: Some(self.get_ty(mono, expr.node()).unwrap()),
                     },
                     st,
                 );
-                mir::ExprKind::Closure {
-                    func_id,
-                    captures: values,
-                }
+                mir::ExprKind::Closure { func_id, captures }
             }
             ExprKind::IfElse(cond, tbranch, ebranch) => mir::ExprKind::IfElse(
                 self.translate_expr(cond, st, mono).into(),
@@ -940,17 +933,6 @@ fn parameter(name: &str, node: AstNode, ty: Monotype, st: &mut TranslatorState) 
             id,
         },
         ty,
-    }
-}
-
-fn variable(node: AstNode, st: &mut TranslatorState) -> mir::Expr {
-    let id = NodeId::new();
-    let span = node.location().clone();
-    st.mir_context.resolution_map.insert(id, node);
-    mir::Expr {
-        kind: mir::ExprKind::Variable("capture".to_owned()),
-        span,
-        id,
     }
 }
 

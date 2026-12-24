@@ -65,7 +65,7 @@ pub(crate) enum ExprKind {
     FuncCall(u32 /*function id */, Vec<Expr>),
     Closure {
         func_id: u32,
-        captures: Vec<Expr>,
+        captures: Vec<AstNode>,
     },
     IndirectCall {
         callee: Box<Expr>,

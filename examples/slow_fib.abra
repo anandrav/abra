@@ -5,6 +5,6 @@ fn fib(x) = match x {
   _ -> fib(x-1) + fib(x-2)
 }
 
-for i in 32 {
+for i in 35 {
   println(i .. ': ' .. fib(i))
 }
