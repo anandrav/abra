@@ -17,6 +17,8 @@ struct Args {
     check: bool,
     assembly: bool,
     native: bool,
+    target: Option<String>,
+    linker: Option<PathBuf>,
     release: bool,
     output: Option<String>,
     debug_log: bool,
@@ -33,6 +35,8 @@ impl Args {
         let mut check = false;
         let mut assembly = false;
         let mut native = false;
+        let mut target = None;
+        let mut linker = None;
         let mut release = false;
         let mut output = None;
         let mut debug_log = false;
@@ -55,6 +59,12 @@ impl Args {
                 }
                 Short('n') | Long("native") => {
                     native = true;
+                }
+                Long("target") => {
+                    target = Some(parser.value()?.parse()?);
+                }
+                Long("linker") => {
+                    linker = Some(PathBuf::from(parser.value()?));
                 }
                 Long("release") => {
                     release = true;
@@ -81,6 +91,17 @@ impl Args {
             }
         }
 
+        if target.is_some() || linker.is_some() {
+            if !native {
+                return Err("--target and --linker require --native".into());
+            }
+            if check || assembly {
+                return Err(
+                    "--target and --linker cannot be combined with --check or --assembly".into(),
+                );
+            }
+        }
+
         let Some(file) = file else {
             print_help();
             exit(0);
@@ -93,6 +114,8 @@ impl Args {
             check,
             assembly,
             native,
+            target,
+            linker,
             release,
             output,
             debug_log,
@@ -131,6 +154,8 @@ fn print_help() {
     {cyan}--standard-modules <DIRECTORY>{reset}     Override the default standard modules directory
     {cyan}-a, --assembly{reset}                     Print the assembly for the Abra program
     {cyan}-n, --native{reset}                       Compile the program to a native executable
+    {cyan}--target <TRIPLE>{reset}                  Native target triple (defaults to host; requires --native)
+    {cyan}--linker <PATH>{reset}                    Override the native linker (requires --native)
     {cyan}--release{reset}                          Optimize native compilation for speed
     {cyan}-o, --output{reset}                       Specify output file for native executable
     {cyan}--debug-log{reset}                        Enable internal debug logging (debug builds only)"
@@ -215,11 +240,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Some(s) => PathBuf::new().join(s),
             None => PathBuf::new().join(main_file_name).with_extension(""),
         };
-        match abra_core::compile_to_native(
+        let options = abra_core::NativeOptions {
+            release: args.release,
+            target: args.target,
+            linker: args.linker,
+        };
+        match abra_core::compile_to_native_with_options(
             main_file_name,
             file_provider,
             &output_file,
-            args.release,
+            &options,
         ) {
             Ok(_) => return Ok(()),
             Err(err) => {

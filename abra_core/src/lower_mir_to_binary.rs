@@ -4,14 +4,16 @@ use crate::mir;
 use crate::mir::{Expr, ExprKind, Function, MirContext, PatKind, Stmt, StmtKind};
 use crate::parse::PrefixOp;
 use crate::statics::typecheck::{Monotype, Nominal};
-use cranelift::codegen::ir;
 use cranelift::prelude::*;
+use cranelift_codegen::ir;
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module};
 use cranelift_object::{ObjectBuilder, ObjectModule};
+use std::ffi::OsString;
 use std::fs;
 use std::ops::{ControlFlow, Range};
 use std::path::PathBuf;
 use std::process::Command;
+use target_lexicon::{Endianness, PointerWidth, Triple};
 use utils::hash::HashMap;
 use utils::tempfile::TempFile;
 
@@ -380,30 +382,63 @@ pub(crate) fn lower(
     program: mir::Program,
     mir_context: MirContext,
     output_path: &PathBuf,
-    release: bool,
+    options: &crate::NativeOptions,
 ) -> std::io::Result<()> {
+    let target: Triple = match &options.target {
+        Some(target) => target.parse().map_err(|error| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("Invalid native target '{target}': {error}"),
+            )
+        })?,
+        None => target_lexicon::HOST,
+    };
+    if target.pointer_width() != Ok(PointerWidth::U64)
+        || target.endianness() != Ok(Endianness::Little)
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!(
+                "Unsupported native target '{target}': only 64-bit little-endian targets are supported"
+            ),
+        ));
+    }
     let isa = {
         let mut builder = settings::builder();
 
         builder
-            .set("opt_level", if release { "speed" } else { "none" })
+            .set("opt_level", if options.release { "speed" } else { "none" })
             .unwrap();
 
         builder.enable("is_pic").unwrap();
 
         let flags = settings::Flags::new(builder);
 
-        isa::lookup(target_lexicon::HOST)
-            .unwrap()
+        isa::lookup(target.clone())
+            .map_err(|error| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("Unsupported native target '{target}': {error}"),
+                )
+            })?
             .finish(flags)
-            .unwrap()
+            .map_err(|error| {
+                std::io::Error::other(format!(
+                    "Could not configure native target '{target}': {error}"
+                ))
+            })?
     };
 
     let mut module = {
         let translation_unit_name = b"output_a_binary"; // TODO: use a name derived from the program's mainfile name
         let libcall_names = cranelift_module::default_libcall_names();
-        let builder =
-            ObjectBuilder::new(isa.clone(), translation_unit_name, libcall_names).unwrap();
+        let builder = ObjectBuilder::new(isa.clone(), translation_unit_name, libcall_names)
+            .map_err(|error| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("Unsupported native target '{target}': {error}"),
+                )
+            })?;
         ObjectModule::new(builder)
     };
 
@@ -464,10 +499,13 @@ pub(crate) fn lower(
             include_str!("../../abra_runtime/src/lib.rs")
         ),
     )?;
-    let output = Command::new("rustc")
+    let mut rustc = Command::new("rustc");
+    rustc
         .arg("--edition=2024")
+        .arg("--target")
+        .arg(target.to_string())
         .arg("-C")
-        .arg(if release {
+        .arg(if options.release {
             "opt-level=3"
         } else {
             "opt-level=0"
@@ -478,14 +516,18 @@ pub(crate) fn lower(
         .arg(format!("link-arg={}", object.path.display()))
         .arg(&runtime_source)
         .arg("-o")
-        .arg(output_path)
-        .output()
-        .map_err(|error| {
-            std::io::Error::new(error.kind(), format!("Could not run rustc: {error}"))
-        })?;
+        .arg(output_path);
+    if let Some(linker) = &options.linker {
+        let mut argument = OsString::from("linker=");
+        argument.push(linker);
+        rustc.arg("-C").arg(argument);
+    }
+    let output = rustc.output().map_err(|error| {
+        std::io::Error::new(error.kind(), format!("Could not run rustc: {error}"))
+    })?;
     if !output.status.success() {
         return Err(std::io::Error::other(format!(
-            "native linker failed ({}): {}",
+            "native compilation for target '{target}' failed ({}): {}",
             output.status,
             String::from_utf8_lossy(&output.stderr).trim(),
         )));
@@ -1337,7 +1379,7 @@ impl LoweringContext {
         let id = if let Some(id) = self.string_literals.get(s) {
             *id
         } else {
-            let mut bytes = (s.len() as u64).to_ne_bytes().to_vec();
+            let mut bytes = (s.len() as u64).to_le_bytes().to_vec();
             bytes.extend_from_slice(s.as_bytes());
             let mut data = DataDescription::new();
             data.define(bytes.into_boxed_slice());

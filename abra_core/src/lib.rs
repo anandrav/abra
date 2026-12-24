@@ -87,12 +87,40 @@ pub fn compile_bytecode_with_host_funcs(
     )
 }
 
-/// Compiles a native executable, enabling optimizations when `release` is true.
+/// Options for compiling a native executable.
+#[derive(Debug, Default)]
+pub struct NativeOptions {
+    pub release: bool,
+    /// Target triple; defaults to the platform running the compiler.
+    pub target: Option<String>,
+    /// Linker executable to use instead of rustc's default for the target.
+    pub linker: Option<PathBuf>,
+}
+
+/// Compiles a native executable for the host, enabling optimizations when `release` is true.
 pub fn compile_to_native(
     main_file_name: &str,
     file_provider: Box<dyn FileProvider>,
     output_file: &PathBuf,
     release: bool,
+) -> Result<(), ErrorSummary> {
+    compile_to_native_with_options(
+        main_file_name,
+        file_provider,
+        output_file,
+        &NativeOptions {
+            release,
+            ..NativeOptions::default()
+        },
+    )
+}
+
+/// Compiles a native executable for the selected target.
+pub fn compile_to_native_with_options(
+    main_file_name: &str,
+    file_provider: Box<dyn FileProvider>,
+    output_file: &PathBuf,
+    options: &NativeOptions,
 ) -> Result<(), ErrorSummary> {
     let roots = vec![main_file_name];
 
@@ -102,7 +130,7 @@ pub fn compile_to_native(
 
     let mir_translator = translate_ast_to_mir::Translator::new(ctx, file_asts);
     let (mir, mir_context) = mir_translator.translate();
-    lower_mir_to_binary::lower(mir, mir_context, output_file, release).map_err(|error| {
+    lower_mir_to_binary::lower(mir, mir_context, output_file, options).map_err(|error| {
         ErrorSummary {
             msg: format!(
                 "Could not build native executable '{}': {error}",

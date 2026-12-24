@@ -49,6 +49,28 @@ Optionally install editor extensions:
 ./scripts/install --intellij # IntelliJ plugin (requires JDK 21)
 ```
 
+## Native compilation
+
+Compile an executable for the current machine:
+
+```sh
+abra --native --release -o program program.abra
+```
+
+Use `--target` to select a target triple and `--linker` to override the linker:
+
+```sh
+rustup target add x86_64-unknown-linux-gnu
+abra --native --target x86_64-unknown-linux-gnu --linker x86_64-linux-gnu-gcc -o program-linux program.abra
+```
+
+Native compilation currently requires `rustc` to compile the runtime and link the
+executable. Cross-compilation also requires the selected target's Rust standard
+library and a suitable linker with the target's system libraries. The linker name
+above assumes that cross toolchain is installed. Targets must be 64-bit,
+little-endian platforms supported by Cranelift. `--target` and `--linker` require
+`--native`; put compiler options before the source filename.
+
 ## Documentation
 
 User guide: [https://anandrav.github.io/abra/about.html](https://anandrav.github.io/abra/about.html)

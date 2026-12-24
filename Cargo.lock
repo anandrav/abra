@@ -17,6 +17,7 @@ version = "0.0.0"
 dependencies = [
  "codespan-reporting",
  "cranelift",
+ "cranelift-codegen",
  "cranelift-module",
  "cranelift-object",
  "disjoint-sets",
