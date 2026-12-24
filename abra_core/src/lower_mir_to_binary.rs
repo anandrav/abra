@@ -165,6 +165,10 @@ impl<'a> FunctionContext<'a> {
             .or_insert_with(|| module.declare_func_in_func(func_id, self.builder.func))
     }
 
+    fn import_signature(&mut self, signature: Signature) -> ir::SigRef {
+        self.builder.import_signature(signature)
+    }
+
     fn data_ref(&mut self, data_id: DataId, module: &ObjectModule) -> ir::GlobalValue {
         *self
             .data_refs
@@ -499,10 +503,15 @@ impl LoweringContext {
         {
             let return_types = self.lower_types(&func.ret_ty);
             let arg_tys: Vec<_> = func.params.iter().map(|param| param.ty.clone()).collect();
-            let sig = self.call_signature(&arg_tys, &func.ret_ty, func.captures.is_some());
+            let sig = self.make_func_signature(&arg_tys, &func.ret_ty, func.captures.is_some());
             let mut parameter_ranges = Vec::with_capacity(func.params.len());
-            let mut start =
-                usize::from(return_types.len() > 1) + usize::from(func.captures.is_some());
+            let mut start = 0;
+            if return_types.len() > 1 {
+                start += 1;
+            }
+            if func.captures.is_some() {
+                start += 1;
+            }
             for param in &func.params {
                 let end = start + self.lower_types(&param.ty).len();
                 parameter_ranges.push(start..end);
@@ -586,8 +595,8 @@ impl LoweringContext {
             let mut offset = 8;
             for capture in captures {
                 let types = self.lower_types(&capture.ty);
-                let values = self.load_components(pointer, offset, &types, &mut function_context);
-                self.bind_variable(&capture.pat, &values, &mut function_context);
+                let values = self.emit_load(pointer, offset, &types, &mut function_context);
+                self.handle_pat_bindings(&capture.pat, &values, &mut function_context);
                 offset += types.len() * 8;
             }
         }
@@ -597,7 +606,7 @@ impl LoweringContext {
             let values: ValueSeq = function_context.builder.block_params(entry_block)[range]
                 .to_vec()
                 .into();
-            self.bind_variable(&param.pat, &values, &mut function_context);
+            self.handle_pat_bindings(&param.pat, &values, &mut function_context);
         }
         if let ControlFlow::Continue(mut values) =
             self.lower_expr(&func.body, &mut function_context)
@@ -638,7 +647,7 @@ impl LoweringContext {
             * 8
     }
 
-    fn load_components(
+    fn emit_load(
         &self,
         pointer: Value,
         offset: usize,
@@ -703,7 +712,7 @@ impl LoweringContext {
     ) -> ValueSeq {
         let types = self.lower_types(ty);
         let pointer = self.emit_array_element_pointer(array, index, types.len(), func);
-        self.load_components(pointer, 0, &types, func)
+        self.emit_load(pointer, 0, &types, func)
     }
 
     fn lower_expr(&mut self, expr: &Expr, func: &mut FunctionContext) -> ControlFlow<(), ValueSeq> {
@@ -850,7 +859,7 @@ impl LoweringContext {
                 let pointer = self.lower_expr(receiver, func)?.single();
                 let offset = self.field_offset(field_types, *field_index);
                 let types = self.lower_types(&field_types[*field_index]);
-                return ControlFlow::Continue(self.load_components(pointer, offset, &types, func));
+                return ControlFlow::Continue(self.emit_load(pointer, offset, &types, func));
             }
             ExprKind::Block(stmts) => return self.lower_stmts(stmts, func),
             ExprKind::Intrinsic(op, args, result_ty) => match op {
@@ -894,7 +903,7 @@ impl LoweringContext {
                         func.function_ref(self.intrinsic_funcs.array_pop_slot, &mut self.module);
                     let call = func.builder.ins().call(callee, &[array, components]);
                     let pointer = func.builder.inst_results(call)[0];
-                    return ControlFlow::Continue(self.load_components(pointer, 0, &types, func));
+                    return ControlFlow::Continue(self.emit_load(pointer, 0, &types, func));
                 }
                 IntrinsicOperation::ArrayLength => {
                     // TODO: Give the array header a stable layout and emit a direct length load.
@@ -1173,16 +1182,16 @@ impl LoweringContext {
                 for arg in args {
                     values.extend(self.lower_expr(arg, func)?.iter().copied());
                 }
-                let closure = self.lower_expr(callee, func)?.single();
+                let closure_value = self.lower_expr(callee, func)?.single();
                 let pointer = self.module.target_config().pointer_type();
-                let address = func
-                    .builder
-                    .ins()
-                    .load(pointer, ir::MemFlagsData::new(), closure, 0);
+                let address =
+                    func.builder
+                        .ins()
+                        .load(pointer, ir::MemFlagsData::new(), closure_value, 0);
                 let Monotype::Function(arg_tys, result_ty) = signature else { unreachable!() };
-                let signature = self.call_signature(arg_tys, result_ty, true);
-                let signature = func.builder.import_signature(signature);
-                values.insert(0, closure);
+                let signature = self.make_func_signature(arg_tys, result_ty, true);
+                let signature = func.import_signature(signature);
+                values.insert(0, closure_value);
                 return self.emit_call(
                     CallTarget::Indirect { signature, address },
                     &self.lower_types(result_ty),
@@ -1236,7 +1245,12 @@ impl LoweringContext {
         ControlFlow::Continue(value.into_iter().collect())
     }
 
-    fn call_signature(&self, args: &[Monotype], result: &Monotype, closure: bool) -> Signature {
+    fn make_func_signature(
+        &self,
+        args: &[Monotype],
+        result: &Monotype,
+        closure: bool,
+    ) -> Signature {
         let mut signature = self.module.make_signature();
         let return_types = self.lower_types(result);
         if return_types.len() > 1 {
@@ -1346,7 +1360,7 @@ impl LoweringContext {
         let mut has_result = false;
         for arm in arms {
             let next_arm = func.builder.create_block();
-            self.lower_pattern(&arm.pat, &value, next_arm, func);
+            self.lower_pat_comparison(&arm.pat, &value, next_arm, func);
             if let ControlFlow::Continue(values) = self.lower_stmt(&arm.body, func) {
                 if !has_result {
                     for &value in values.iter() {
@@ -1371,7 +1385,7 @@ impl LoweringContext {
         ControlFlow::Continue(func.builder.block_params(merge_block).to_vec().into())
     }
 
-    fn lower_pattern(
+    fn lower_pat_comparison(
         &mut self,
         pat: &mir::Pat,
         values: &ValueSeq<impl AsRef<[Value]>>,
@@ -1381,7 +1395,7 @@ impl LoweringContext {
         let condition = match &pat.kind {
             PatKind::Wildcard | PatKind::Void => return,
             PatKind::Binding(_) => {
-                self.bind_variable(pat, values, func);
+                self.handle_pat_bindings(pat, values, func);
                 return;
             }
             PatKind::Int(n) => func
@@ -1411,7 +1425,7 @@ impl LoweringContext {
                 let mut offset = 0;
                 for field in fields {
                     let end = offset + self.lower_types(&field.ty).len();
-                    self.lower_pattern(field, &values.slice(offset..end), failure, func);
+                    self.lower_pat_comparison(field, &values.slice(offset..end), failure, func);
                     offset = end;
                 }
                 return;
@@ -1435,8 +1449,8 @@ impl LoweringContext {
                 };
                 for field in fields {
                     let types = self.lower_types(&field.ty);
-                    let values = self.load_components(pointer, offset, &types, func);
-                    self.lower_pattern(field, &values, failure, func);
+                    let values = self.emit_load(pointer, offset, &types, func);
+                    self.lower_pat_comparison(field, &values, failure, func);
                     offset += types.len() * 8;
                 }
                 return;
@@ -1444,11 +1458,11 @@ impl LoweringContext {
             PatKind::Or(left, right) => {
                 let right_block = func.builder.create_block();
                 let success_block = func.builder.create_block();
-                self.lower_pattern(left, values, right_block, func);
+                self.lower_pat_comparison(left, values, right_block, func);
                 func.builder.ins().jump(success_block, &[]);
                 func.builder.switch_to_block(right_block);
                 func.builder.seal_block(right_block);
-                self.lower_pattern(right, values, failure, func);
+                self.lower_pat_comparison(right, values, failure, func);
                 func.builder.ins().jump(success_block, &[]);
                 func.builder.switch_to_block(success_block);
                 func.builder.seal_block(success_block);
@@ -1479,7 +1493,7 @@ impl LoweringContext {
         ControlFlow::Continue(value)
     }
 
-    fn bind_variable(
+    fn handle_pat_bindings(
         &mut self,
         pat: &mir::Pat,
         values: &ValueSeq<impl AsRef<[Value]>>,
@@ -1506,7 +1520,7 @@ impl LoweringContext {
                 let mut offset = 0;
                 for pat in pats {
                     let end = offset + self.lower_types(&pat.ty).len();
-                    self.bind_variable(pat, &values.slice(offset..end), func);
+                    self.handle_pat_bindings(pat, &values.slice(offset..end), func);
                     offset = end;
                 }
             }
@@ -1515,8 +1529,8 @@ impl LoweringContext {
                 let mut offset = 0;
                 for pat in pats {
                     let types = self.lower_types(&pat.ty);
-                    let fields = self.load_components(pointer, offset, &types, func);
-                    self.bind_variable(pat, &fields, func);
+                    let fields = self.emit_load(pointer, offset, &types, func);
+                    self.handle_pat_bindings(pat, &fields, func);
                     offset += types.len() * 8;
                 }
             }
@@ -1530,7 +1544,7 @@ impl LoweringContext {
             StmtKind::Expr(e) => return self.lower_expr(e, func),
             StmtKind::Let(pat, expr) => {
                 let value = self.lower_expr(expr, func)?;
-                self.bind_variable(pat, &value, func);
+                self.handle_pat_bindings(pat, &value, func);
                 Vec::new()
             }
             StmtKind::Assign(lhs, rhs) => match &lhs.kind {
@@ -1644,8 +1658,8 @@ impl LoweringContext {
                 func.builder.switch_to_block(body_block);
                 func.builder.seal_block(body_block);
                 let types = self.lower_types(&pat.ty);
-                let values = self.load_components(option, 8, &types, func);
-                self.bind_variable(pat, &values, func);
+                let values = self.emit_load(option, 8, &types, func);
+                self.handle_pat_bindings(pat, &values, func);
                 func.loop_blocks.push((condition_block, exit_block));
                 let body_result = self.lower_stmts(body, func);
                 func.loop_blocks.pop();
