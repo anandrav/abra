@@ -9,11 +9,10 @@ use crate::parse::PrefixOp;
 use crate::statics::typecheck::{Monotype, Nominal, SolvedType};
 use crate::statics::{Declaration, FuncResolutionKind, PolytypeDeclaration, StaticsContext, Type};
 use crate::translate_helpers::*;
+use crate::variable_analysis::analyze_function;
 use std::mem::take;
 use std::rc::Rc;
 use utils::id_set::IdSet;
-
-mod captures;
 
 // TODO: weird to import from bytecode translation stuff, so clean up by putting in a common file later?
 
@@ -383,8 +382,8 @@ impl Translator {
                     element_ty: args[0].monotype().unwrap(),
                 }
             }
-            ExprKind::AnonymousFunction(_, _, _) => {
-                let captures = captures::free_variables(expr, &self.statics);
+            ExprKind::AnonymousFunction(args, _, body) => {
+                let captures = analyze_function(args, body, &self.statics).captures;
                 let func_id = queue_function(
                     FuncDesc {
                         kind: FuncKind::Lambda {

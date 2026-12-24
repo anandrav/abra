@@ -18,6 +18,7 @@ use crate::statics::typecheck::{Prov, SolvedType};
 use crate::statics::{Declaration, PolytypeDeclaration};
 use crate::statics::{FuncResolutionKind, Type};
 use crate::translate_helpers::*;
+use crate::variable_analysis::{analyze_function, locals_in_statements};
 use crate::vm::{AbraInt, Instr as VmInstr};
 use crate::{
     ast::{Expr, ExprKind, Pat, PatKind, Stmt, StmtKind},
@@ -356,8 +357,6 @@ impl Translator {
 
             // Handle the main function (files)
             if let Some(file) = self.file_asts.first() {
-                let mut locals = HashSet::default();
-
                 // use filename as name of function in this case
                 self.update_curr_function(st, "<main>");
 
@@ -369,7 +368,10 @@ impl Translator {
                         _ => None,
                     })
                     .collect();
-                self.collect_locals_stmts(&stmts, &mut locals, &mono);
+                let locals: Vec<_> = locals_in_statements(&stmts, &self.statics)
+                    .into_iter()
+                    .filter(|node| self.get_ty(&mono, node.clone()).unwrap() != SolvedType::Void)
+                    .collect();
 
                 self.emit(st, Instr::PushNil(locals.len() as u16));
                 let mut offset_table = OffsetTable::default();
@@ -2775,169 +2777,6 @@ impl Translator {
         }
     }
 
-    fn collect_locals_expr(&self, expr: &Expr, locals: &mut HashSet<AstNode>, mono: &MonomorphEnv) {
-        match &*expr.kind {
-            ExprKind::Block(statements) => {
-                for statement in statements {
-                    self.collect_locals_stmt(statement, locals, mono);
-                }
-            }
-            ExprKind::Match(_, arms) => {
-                for arm in arms {
-                    self.collect_locals_pat(&arm.pat, locals, mono);
-                    self.collect_locals_stmt(&arm.stmt, locals, mono);
-                }
-            }
-            ExprKind::Array(exprs) => {
-                for expr in exprs {
-                    self.collect_locals_expr(expr, locals, mono);
-                }
-            }
-            ExprKind::Tuple(exprs) => {
-                for expr in exprs {
-                    self.collect_locals_expr(expr, locals, mono);
-                }
-            }
-            ExprKind::IfElse(cond, then_block, else_block) => {
-                self.collect_locals_expr(cond, locals, mono);
-                self.collect_locals_stmt(then_block, locals, mono);
-                if let Some(else_block) = else_block {
-                    self.collect_locals_stmt(else_block, locals, mono);
-                }
-            }
-            ExprKind::BinOp(left, _, right) => {
-                self.collect_locals_expr(left, locals, mono);
-                self.collect_locals_expr(right, locals, mono);
-            }
-            ExprKind::Unop(_, right) => {
-                self.collect_locals_expr(right, locals, mono);
-            }
-            ExprKind::MemberAccess(accessed, _) => {
-                self.collect_locals_expr(accessed, locals, mono);
-            }
-            ExprKind::IndexAccess(array, index) => {
-                self.collect_locals_expr(array, locals, mono);
-                self.collect_locals_expr(index, locals, mono);
-            }
-            ExprKind::Unwrap(expr) => {
-                self.collect_locals_expr(expr, locals, mono);
-            }
-            ExprKind::Try(expr) => {
-                self.collect_locals_expr(expr, locals, mono);
-            }
-            ExprKind::FuncCall(func, args) => {
-                self.collect_locals_expr(func, locals, mono);
-                for arg in args {
-                    self.collect_locals_expr(&arg.val, locals, mono);
-                }
-            }
-
-            ExprKind::AnonymousFunction(..)
-            | ExprKind::MemberAccessLeadingDot(..)
-            | ExprKind::Variable(..)
-            | ExprKind::Nil
-            | ExprKind::Int(..)
-            | ExprKind::Float(..)
-            | ExprKind::Bool(..)
-            | ExprKind::Str(..)
-            | ExprKind::TaskBlock(_) => {}
-        }
-    }
-
-    fn collect_locals_stmt(
-        &self,
-        statement: &Rc<Stmt>,
-        locals: &mut HashSet<AstNode>,
-        mono: &MonomorphEnv,
-    ) {
-        self.collect_locals_stmts(std::slice::from_ref(statement), locals, mono);
-    }
-
-    fn collect_locals_stmts(
-        &self,
-        statements: &[Rc<Stmt>],
-        locals: &mut HashSet<AstNode>,
-        mono: &MonomorphEnv,
-    ) {
-        for statement in statements {
-            match &*statement.kind {
-                StmtKind::Expr(expr) => {
-                    self.collect_locals_expr(expr, locals, mono);
-                }
-                StmtKind::Let(_, pat, expr) => {
-                    self.collect_locals_pat(&pat.0, locals, mono);
-                    self.collect_locals_expr(expr, locals, mono);
-                }
-                StmtKind::Assign(_, _, expr) => {
-                    self.collect_locals_expr(expr, locals, mono);
-                }
-                StmtKind::Continue | StmtKind::Break => {}
-                StmtKind::Return(expr) => {
-                    if let Some(expr) = expr {
-                        self.collect_locals_expr(expr, locals, mono);
-                    }
-                }
-                StmtKind::WhileLoop(cond, statements) => {
-                    self.collect_locals_expr(cond, locals, mono);
-                    for statement in statements {
-                        self.collect_locals_stmt(statement, locals, mono);
-                    }
-                }
-                StmtKind::ForLoop(pat, iterable, statements) => {
-                    self.collect_locals_pat(pat, locals, mono);
-                    self.collect_locals_expr(iterable, locals, mono);
-                    for statement in statements {
-                        self.collect_locals_stmt(statement, locals, mono);
-                    }
-                }
-            }
-        }
-    }
-
-    fn collect_locals_pat(
-        &self,
-        pat: &Rc<Pat>,
-        locals: &mut HashSet<AstNode>,
-        mono: &MonomorphEnv,
-    ) {
-        match &*pat.kind {
-            PatKind::Binding(_) => {
-                let ty = self.get_ty(mono, pat.node()).unwrap();
-                if ty != SolvedType::Void {
-                    locals.insert(pat.node());
-                }
-            }
-            PatKind::Tuple(pats) => {
-                for pat in pats {
-                    self.collect_locals_pat(pat, locals, mono);
-                }
-            }
-            PatKind::Struct(_, field_pats) => {
-                for pat in field_pats.subpats() {
-                    self.collect_locals_pat(pat, locals, mono);
-                }
-            }
-            PatKind::Variant(_prefixes, _, Some(PatVariantData::Positional(inner))) => {
-                self.collect_locals_pat(inner, locals, mono);
-            }
-            PatKind::Variant(_prefixes, _, Some(PatVariantData::Named(named))) => {
-                for (_, pat) in named {
-                    self.collect_locals_pat(pat, locals, mono);
-                }
-            }
-            PatKind::Or(left, _right) => {
-                self.collect_locals_pat(left, locals, mono);
-            }
-            PatKind::Variant(_prefixes, _, None) => {}
-            PatKind::Void
-            | PatKind::Bool(..)
-            | PatKind::Int(..)
-            | PatKind::Float(..)
-            | PatKind::Str(..)
-            | PatKind::Wildcard => {}
-        }
-    }
-
     // TODO: memoize this
     fn calculate_args_captures_locals(
         &self,
@@ -2945,18 +2784,13 @@ impl Translator {
         args: &[ArgMaybeAnnotated],
         body: &Rc<Expr>,
         mono: &MonomorphEnv,
-    ) -> (Vec<AstNode>, HashSet<AstNode>, HashSet<AstNode>) {
-        // TODO: this could be more performant. Lots of clones and a set difference()
-        // TODO: use index map instead of HashSet?
-        let mut locals = HashSet::default();
-        self.collect_locals_expr(body, &mut locals, mono);
-        let mut locals_and_args = locals.clone();
+    ) -> (Vec<AstNode>, Vec<AstNode>, Vec<AstNode>) {
+        let variables = analyze_function(args, body, &self.statics);
         let arg_ids = self.calculate_args(overload_ty, args, mono);
-
-        locals_and_args.extend(arg_ids.clone());
-        let mut captures = locals_and_args.clone();
-        self.collect_captures_expr(body, &mut captures, mono);
-        let captures: HashSet<_> = captures.difference(&locals_and_args).cloned().collect();
+        // Void declarations have no bytecode stack slot.
+        let is_void = |node: &AstNode| self.get_ty(mono, node.clone()).unwrap() != SolvedType::Void;
+        let captures = variables.captures.into_iter().filter(is_void).collect();
+        let locals = variables.locals.into_iter().filter(is_void).collect();
         (arg_ids, captures, locals)
     }
 
@@ -2987,140 +2821,6 @@ impl Translator {
         }
 
         arg_ids
-    }
-
-    fn collect_captures_expr(
-        &self,
-        expr: &Rc<Expr>,
-        captures: &mut HashSet<AstNode>,
-        mono: &MonomorphEnv,
-    ) {
-        match &*expr.kind {
-            ExprKind::Variable(_) => {
-                // TODO: why Some(ty) ? All nodes should have a type, even if that type is Type or Namespace or something.
-                if let Some(ty) = self.get_ty(mono, expr.node())
-                    && ty != SolvedType::Void
-                {
-                    let decl = &self.statics.resolution_map[&expr.id];
-                    if let Declaration::Var(node) = decl {
-                        captures.insert(node.clone());
-                    }
-                }
-            }
-            ExprKind::Block(statements) => {
-                for statement in statements {
-                    self.collect_captures_stmt(statement, captures, mono);
-                }
-            }
-            ExprKind::Match(_, arms) => {
-                for arm in arms {
-                    self.collect_captures_stmt(&arm.stmt, captures, mono);
-                }
-            }
-            ExprKind::Array(exprs) => {
-                for expr in exprs {
-                    self.collect_captures_expr(expr, captures, mono);
-                }
-            }
-            ExprKind::Tuple(exprs) => {
-                for expr in exprs {
-                    self.collect_captures_expr(expr, captures, mono);
-                }
-            }
-            ExprKind::IfElse(cond, then_block, else_block) => {
-                self.collect_captures_expr(cond, captures, mono);
-                self.collect_captures_stmt(then_block, captures, mono);
-                if let Some(else_block) = else_block {
-                    self.collect_captures_stmt(else_block, captures, mono);
-                }
-            }
-            ExprKind::BinOp(left, _, right) => {
-                self.collect_captures_expr(left, captures, mono);
-                self.collect_captures_expr(right, captures, mono);
-            }
-            ExprKind::Unop(_, right) => {
-                self.collect_captures_expr(right, captures, mono);
-            }
-            ExprKind::MemberAccess(accessed, _) => {
-                self.collect_captures_expr(accessed, captures, mono);
-            }
-            ExprKind::IndexAccess(array, index) => {
-                self.collect_captures_expr(array, captures, mono);
-                self.collect_captures_expr(index, captures, mono);
-            }
-            ExprKind::Unwrap(expr) => {
-                self.collect_captures_expr(expr, captures, mono);
-            }
-            ExprKind::Try(expr) => {
-                self.collect_captures_expr(expr, captures, mono);
-            }
-            ExprKind::FuncCall(func, args) => {
-                self.collect_captures_expr(func, captures, mono);
-                for arg in args {
-                    self.collect_captures_expr(&arg.val, captures, mono);
-                }
-            }
-            ExprKind::AnonymousFunction(..)
-            | ExprKind::MemberAccessLeadingDot(..)
-            | ExprKind::Nil
-            | ExprKind::Int(..)
-            | ExprKind::Float(..)
-            | ExprKind::Bool(..)
-            | ExprKind::Str(..) => {}
-            ExprKind::TaskBlock(body) => {
-                let (_, task_captures, _) =
-                    self.calculate_args_captures_locals(&None, &[], body, mono);
-                captures.extend(task_captures);
-            }
-        }
-    }
-
-    fn collect_captures_stmt(
-        &self,
-        statement: &Rc<Stmt>,
-        locals: &mut HashSet<AstNode>,
-        mono: &MonomorphEnv,
-    ) {
-        self.collect_captures_stmts(std::slice::from_ref(statement), locals, mono);
-    }
-
-    fn collect_captures_stmts(
-        &self,
-        statements: &[Rc<Stmt>],
-        locals: &mut HashSet<AstNode>,
-        mono: &MonomorphEnv,
-    ) {
-        for statement in statements {
-            match &*statement.kind {
-                StmtKind::Expr(expr) => {
-                    self.collect_captures_expr(expr, locals, mono);
-                }
-                StmtKind::Let(_, _, expr) => {
-                    self.collect_captures_expr(expr, locals, mono);
-                }
-                StmtKind::Assign(_, _, expr) => {
-                    self.collect_captures_expr(expr, locals, mono);
-                }
-                StmtKind::Continue | StmtKind::Break => {}
-                StmtKind::Return(expr) => {
-                    if let Some(expr) = expr {
-                        self.collect_captures_expr(expr, locals, mono);
-                    }
-                }
-                StmtKind::WhileLoop(cond, statements) => {
-                    self.collect_captures_expr(cond, locals, mono);
-                    for statement in statements {
-                        self.collect_captures_stmt(statement, locals, mono);
-                    }
-                }
-                StmtKind::ForLoop(_, iterable, statements) => {
-                    self.collect_captures_expr(iterable, locals, mono);
-                    for statement in statements {
-                        self.collect_captures_stmt(statement, locals, mono);
-                    }
-                }
-            }
-        }
     }
 
     // TODO: this is O(N)

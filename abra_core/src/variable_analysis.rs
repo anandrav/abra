@@ -1,26 +1,54 @@
 use crate::ast::{
-    AstNode, Expr, ExprKind, NodeId, Pat, PatKind, PatStructFields, PatVariantData, Stmt, StmtKind,
+    ArgMaybeAnnotated, AstNode, Expr, ExprKind, NodeId, Pat, PatKind, PatStructFields,
+    PatVariantData, Stmt, StmtKind,
 };
 use crate::statics::{Declaration, StaticsContext};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use utils::hash::HashSet;
 
-pub(super) fn free_variables(lambda: &Rc<Expr>, statics: &StaticsContext) -> Vec<AstNode> {
+pub(crate) struct FunctionVariables {
+    pub(crate) captures: Vec<AstNode>,
+    pub(crate) locals: Vec<AstNode>,
+}
+
+// Results are ordered by declaration ID so closure construction and entry agree on layout.
+pub(crate) fn analyze_function(
+    args: &[ArgMaybeAnnotated],
+    body: &Rc<Expr>,
+    statics: &StaticsContext,
+) -> FunctionVariables {
     let mut references = BTreeMap::new();
-    let mut locals = HashSet::default();
-    collect_expr(lambda, statics, &mut references, &mut locals);
-    references
+    let mut locals = BTreeMap::new();
+    collect_expr(body, statics, &mut references, &mut locals);
+    let args: HashSet<_> = args.iter().map(|arg| arg.name.id).collect();
+    let captures = references
         .into_values()
-        .filter(|node| !locals.contains(&node.id()))
-        .collect()
+        .filter(|node| !locals.contains_key(&node.id()) && !args.contains(&node.id()))
+        .collect();
+    FunctionVariables {
+        captures,
+        locals: locals.into_values().collect(),
+    }
+}
+
+pub(crate) fn locals_in_statements(
+    statements: &[Rc<Stmt>],
+    statics: &StaticsContext,
+) -> Vec<AstNode> {
+    let mut references = BTreeMap::new();
+    let mut locals = BTreeMap::new();
+    for stmt in statements {
+        collect_stmt(stmt, statics, &mut references, &mut locals);
+    }
+    locals.into_values().collect()
 }
 
 fn collect_expr(
     expr: &Rc<Expr>,
     statics: &StaticsContext,
     references: &mut BTreeMap<NodeId, AstNode>,
-    locals: &mut HashSet<NodeId>,
+    locals: &mut BTreeMap<NodeId, AstNode>,
 ) {
     match &*expr.kind {
         ExprKind::Variable(_) => {
@@ -29,9 +57,15 @@ fn collect_expr(
             }
         }
         ExprKind::AnonymousFunction(args, _, body) => {
-            // Nested lambdas can need values that their enclosing lambda must also capture.
-            locals.extend(args.iter().map(|arg| arg.name.id));
-            collect_expr(body, statics, references, locals);
+            // Propagate captures without allocating the nested function's locals in this frame.
+            for node in analyze_function(args, body, statics).captures {
+                references.insert(node.id(), node);
+            }
+        }
+        ExprKind::TaskBlock(body) => {
+            for node in analyze_function(&[], body, statics).captures {
+                references.insert(node.id(), node);
+            }
         }
         ExprKind::Array(values) | ExprKind::Tuple(values) => {
             for value in values {
@@ -64,8 +98,7 @@ fn collect_expr(
         ExprKind::Unop(_, value)
         | ExprKind::MemberAccess(value, _)
         | ExprKind::Unwrap(value)
-        | ExprKind::Try(value)
-        | ExprKind::TaskBlock(value) => {
+        | ExprKind::Try(value) => {
             collect_expr(value, statics, references, locals);
         }
         ExprKind::FuncCall(callee, args) => {
@@ -87,7 +120,7 @@ fn collect_stmt(
     stmt: &Rc<Stmt>,
     statics: &StaticsContext,
     references: &mut BTreeMap<NodeId, AstNode>,
-    locals: &mut HashSet<NodeId>,
+    locals: &mut BTreeMap<NodeId, AstNode>,
 ) {
     match &*stmt.kind {
         StmtKind::Let(_, (pat, _), value) => {
@@ -118,10 +151,10 @@ fn collect_stmt(
     }
 }
 
-fn collect_pattern(pat: &Rc<Pat>, locals: &mut HashSet<NodeId>) {
+fn collect_pattern(pat: &Rc<Pat>, locals: &mut BTreeMap<NodeId, AstNode>) {
     match &*pat.kind {
         PatKind::Binding(_) => {
-            locals.insert(pat.id);
+            locals.insert(pat.id, pat.node());
         }
         PatKind::Tuple(fields) | PatKind::Struct(_, PatStructFields::Positional(fields)) => {
             for field in fields {
@@ -137,9 +170,9 @@ fn collect_pattern(pat: &Rc<Pat>, locals: &mut HashSet<NodeId>) {
         PatKind::Variant(_, _, Some(PatVariantData::Positional(value))) => {
             collect_pattern(value, locals)
         }
-        PatKind::Or(left, right) => {
+        PatKind::Or(left, _) => {
+            // Name resolution makes alternatives share the left-hand bindings.
             collect_pattern(left, locals);
-            collect_pattern(right, locals);
         }
         PatKind::Wildcard
         | PatKind::Variant(_, _, None)
