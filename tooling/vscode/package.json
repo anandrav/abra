@@ -62,10 +62,16 @@
         "abra.standardModulesDir": {
           "type": "string",
           "default": "",
-          "description": "Path to the Abra standard modules directory. If empty, uses ~/.abra/abra/modules."
+          "description": "Path to the Abra standard modules directory. If empty, resolves relative to the abra-lsp installation."
         }
       }
-    }
+    },
+    "commands": [
+      {
+        "command": "abra.restartLanguageServer",
+        "title": "Abra: Restart Language Server"
+      }
+    ]
   },
   "dependencies": {
     "vscode-languageclient": "^9"
@@ -75,10 +81,14 @@
     "@types/vscode": "^1",
     "@vscode/vsce": "^3",
     "fast-uri": "^3",
-    "typescript": "^6"
+    "typescript": "^6",
+    "vscode-oniguruma": "^2.0.1",
+    "vscode-textmate": "^9.4.1"
   },
   "scripts": {
     "compile": "tsc -p ./",
-    "package": "vsce package"
+    "package": "vsce package",
+    "test": "npm run compile && node --test test/*.test.cjs",
+    "vscode:prepublish": "npm run compile"
   }
 }

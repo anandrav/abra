@@ -101,9 +101,31 @@
     "strings": {
       "patterns": [
         {
+          "name": "string.quoted.triple.abra",
+          "begin": "\"\"\"",
+          "end": "\"\"\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.abra",
+              "match": "\\\\(?!\"\"\")."
+            }
+          ]
+        },
+        {
           "name": "string.quoted.double.abra",
           "begin": "\"",
           "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.abra",
+              "match": "\\\\."
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.single.abra",
+          "begin": "'",
+          "end": "'",
           "patterns": [
             {
               "name": "constant.character.escape.abra",
@@ -117,7 +139,7 @@
       "patterns": [
         {
           "name": "keyword.control.abra",
-          "match": "\\b(if|else|match|return|break|continue|for|while|in|panic)\\b"
+          "match": "\\b(if|else|match|return|break|continue|for|while|in|panic|task)\\b"
         },
         {
           "name": "keyword.operator.logical.abra",

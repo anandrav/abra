@@ -1,7 +1,10 @@
 {
   "comments": {
     "lineComment": "//",
-    "blockComment": ["/*", "*/"]
+    "blockComment": [
+      "/*",
+      "*/"
+    ]
   },
   "brackets": [
     [
@@ -36,6 +39,14 @@
       "notIn": [
         "string"
       ]
+    },
+    {
+      "open": "'",
+      "close": "'",
+      "notIn": [
+        "string",
+        "comment"
+      ]
     }
   ],
   "surroundingPairs": [
@@ -54,10 +65,14 @@
     [
       "\"",
       "\""
+    ],
+    [
+      "'",
+      "'"
     ]
   ],
   "indentationRules": {
-    "increaseIndentPattern": "^.*(\\{|\\(|\\b(if|else|match|for|while|fn|type|interface|extend|implement).*)\\s*$",
-    "decreaseIndentPattern": "^\\s*(\\}|\\)).*$"
+    "increaseIndentPattern": "^((?!//).)*(\\{[^}\"']*|\\([^\\)\"']*|\\[[^\\]\"']*)\\s*(?://.*)?$",
+    "decreaseIndentPattern": "^\\s*[}\\])].*$"
   }
 }

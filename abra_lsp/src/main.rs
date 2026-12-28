@@ -95,7 +95,7 @@ fn main_loop(
                 if connection.handle_shutdown(&req)? {
                     return Ok(());
                 }
-                handle_request(connection, &state, req)?;
+                handle_request(connection, &mut state, req)?;
             }
             Message::Notification(not) => {
                 handle_notification(connection, &mut state, not)?;
@@ -230,9 +230,37 @@ fn handle_notification(
 
 fn handle_request(
     connection: &Connection,
-    state: &ServerState,
+    state: &mut ServerState,
     req: Request,
 ) -> Result<(), Box<dyn Error + Sync + Send>> {
+    // Returning to an already-open editor does not send didOpen/didChange. Ensure
+    // requests use an analysis containing their document, rather than whichever
+    // unrelated file was most recently edited. Keep the configured root override.
+    if matches!(
+        req.method.as_str(),
+        GotoDefinition::METHOD | HoverRequest::METHOD | Completion::METHOD
+    ) {
+        if let Some(uri) = req
+            .params
+            .get("textDocument")
+            .and_then(|doc| doc.get("uri"))
+            .and_then(|uri| uri.as_str())
+            .and_then(|uri| Uri::from_str(uri).ok())
+        {
+            if let Some(path) = uri_to_path(&uri) {
+                if state
+                    .analysis
+                    .as_ref()
+                    .and_then(|analysis| analysis.file_id_for_path(&path))
+                    .is_none()
+                {
+                    state.active_file_uri = Some(uri.as_str().to_owned());
+                    state.recheck(connection)?;
+                }
+            }
+        }
+    }
+
     fn respond<R: lsp_types::request::Request>(
         connection: &Connection,
         req: Request,
@@ -408,39 +436,14 @@ fn position_to_byte_offset(file_data: &FileData, position: Position) -> Option<u
 
 /// Convert a file:// URI to a filesystem path.
 fn uri_to_path(uri: &Uri) -> Option<PathBuf> {
-    let s = uri.as_str();
-    let path_str = s.strip_prefix("file://")?;
-    Some(PathBuf::from(percent_decode(path_str)))
+    url::Url::parse(uri.as_str()).ok()?.to_file_path().ok()
 }
 
 /// Convert a filesystem path to a file:// URI.
 fn path_to_uri(path: &Path) -> Option<Uri> {
-    Uri::from_str(&format!("file://{}", path.display())).ok()
+    let url = url::Url::from_file_path(path).ok()?;
+    Uri::from_str(url.as_str()).ok()
 }
 
-fn percent_decode(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut result = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let (Some(h), Some(l)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
-                result.push(h << 4 | l);
-                i += 3;
-                continue;
-            }
-        }
-        result.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8(result).unwrap_or_else(|_| s.to_string())
-}
-
-fn hex_val(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
+#[cfg(test)]
+mod tests;

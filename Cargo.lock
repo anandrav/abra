@@ -40,6 +40,8 @@ dependencies = [
  "lsp-types",
  "serde",
  "serde_json",
+ "tempfile",
+ "url",
 ]
 
 [[package]]
