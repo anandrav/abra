@@ -75,13 +75,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "abra_module_raylib"
-version = "0.0.0"
-dependencies = [
- "abra_core",
-]
-
-[[package]]
 name = "abra_module_test_ffi"
 version = "0.0.0"
 dependencies = [

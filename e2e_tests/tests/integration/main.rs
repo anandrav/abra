@@ -42,28 +42,6 @@ fn build_c_ffi_module() {
     });
 }
 
-fn build_raylib_module() {
-    use std::path::PathBuf;
-    use std::process::Command;
-
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let repo_dir = manifest_dir.parent().unwrap();
-    let output = Command::new("cargo")
-        .arg("build")
-        .arg("--package")
-        .arg("abra_module_raylib")
-        .current_dir(repo_dir)
-        .output()
-        .unwrap();
-    if !output.status.success() {
-        panic!(
-            "failed to build Raylib module\nstdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-}
-
 #[test]
 fn test_ffi() {
     command!("cargo build --package abra_module_test_ffi").unwrap();
@@ -128,28 +106,6 @@ fn test_ffi_scheduler_continues_during_blocking_call() {
     println!("{stdout_str}");
     println!("{}", String::from_utf8(output.stderr).unwrap());
     assert_eq!(stdout_str, "scheduler alive\n");
-}
-
-#[test]
-fn test_raylib_module_loads() {
-    build_raylib_module();
-    let output = command!(
-        "cargo run --package abra_cli --bin abra -- --standard-modules ../modules raylib_import.abra"
-    )
-    .unwrap();
-
-    let stdout_str = String::from_utf8_lossy(&output.stdout);
-    println!("{stdout_str}");
-    println!("{}", String::from_utf8(output.stderr).unwrap());
-    assert_eq!(
-        stdout_str,
-        r#"256
-230
-41
-55
-255
-"#
-    );
 }
 
 #[test]
