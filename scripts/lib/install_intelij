@@ -81,9 +81,41 @@ abra_jetbrains_plugin_dirs() {
   done | sort -u
 }
 
+abra_install_plugin_archive() {
+  local zip_file="$1" plugins_dir="$2" staging_dir destination
+  mkdir -p "$plugins_dir" || return 1
+  staging_dir=$(mktemp -d "$plugins_dir/.abra-install.XXXXXX") || return 1
+  destination="$plugins_dir/abra-intellij-plugin"
+
+  # Extract and validate before moving the current installation out of the way.
+  if ! unzip -q "$zip_file" -d "$staging_dir/new" > /dev/null 2>&1 ||
+    [[ ! -d "$staging_dir/new/abra-intellij-plugin" ]]; then
+    rm -rf "$staging_dir"
+    echo "Could not extract the Abra plugin; the previous installation was preserved." >&2
+    return 1
+  fi
+  if [[ -e "$destination" || -L "$destination" ]]; then
+    if ! mv "$destination" "$staging_dir/previous"; then
+      rm -rf "$staging_dir"
+      return 1
+    fi
+  fi
+  if ! mv "$staging_dir/new/abra-intellij-plugin" "$destination"; then
+    if [[ -e "$staging_dir/previous" || -L "$staging_dir/previous" ]]; then
+      if ! mv "$staging_dir/previous" "$destination"; then
+        echo "Could not restore the previous plugin. Its backup remains at $staging_dir/previous" >&2
+        return 1
+      fi
+    fi
+    rm -rf "$staging_dir"
+    return 1
+  fi
+  rm -rf "$staging_dir"
+}
+
 install_abra_intellij_plugin() {
   printf "Installing Abra IntelliJ plugin...\n"
-  local java_home zip_file plugins_dir installed=false
+  local java_home zip_file plugins_dir installed=false failed=false
   java_home=$(abra_find_java_home) || return 1
 
   pushd tooling/intellij > /dev/null
@@ -111,14 +143,13 @@ install_abra_intellij_plugin() {
 
   if command -v unzip > /dev/null 2>&1; then
     while IFS= read -r plugins_dir; do
-      mkdir -p "$plugins_dir"
-      rm -rf "$plugins_dir/abra-intellij-plugin"
       printf "  - Installing to %s... " "$(basename "$(dirname "$plugins_dir")")"
-      if unzip -qo "$zip_file" -d "$plugins_dir" > /dev/null 2>&1; then
+      if abra_install_plugin_archive "$zip_file" "$plugins_dir"; then
         printf "Done\n"
         installed=true
       else
         printf "Failed!\n"
+        failed=true
       fi
     done < <(abra_jetbrains_plugin_dirs)
   else
@@ -131,4 +162,8 @@ install_abra_intellij_plugin() {
   else
     echo "  - Restart your IDE to load the updated plugin."
   fi
+  if [ "$failed" = true ]; then
+    return 1
+  fi
+  return 0
 }

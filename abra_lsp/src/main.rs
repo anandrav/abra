@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -49,6 +49,8 @@ fn main() -> Result<(), Box<dyn Error + Sync + Send>> {
         serde_json::from_value::<InitializeParams>(connection.initialize(server_capabilities)?)?;
 
     main_loop(&connection, init_params)?;
+    // Close the writer channel before waiting for the I/O threads to finish.
+    drop(connection);
     io_threads.join()?;
 
     eprintln!("abra-lsp: shutting down");
@@ -93,6 +95,7 @@ fn main_loop(
     let mut state = ServerState {
         documents: Rc::new(HashMap::new()),
         analysis: None,
+        diagnostic_uris: HashSet::new(),
         active_file_uri: None,
         workspace_root,
         root_file_override,
@@ -120,6 +123,8 @@ struct ServerState {
     /// Maps URI strings to document contents for open files
     documents: Rc<HashMap<String, String>>,
     analysis: Option<LspAnalysisResult>,
+    /// Files whose last published diagnostics were nonempty.
+    diagnostic_uris: HashSet<String>,
     /// URI of the most recently opened/changed file
     active_file_uri: Option<String>,
     workspace_root: PathBuf,
@@ -149,7 +154,8 @@ impl ServerState {
                 None => return Ok(()),
             }
         } else {
-            return Ok(());
+            self.analysis = None;
+            return self.publish_diagnostics(connection, HashMap::new());
         };
 
         let file_provider = LspFileProvider {
@@ -186,27 +192,50 @@ impl ServerState {
                 });
         }
 
-        for (file_id, diagnostics) in &diags_by_file {
-            let file_data = match result.file_db.get(*file_id) {
-                Ok(f) => f,
-                Err(_) => continue,
-            };
-            if let Some(uri) = path_to_uri(&file_data.absolute_path) {
-                let params = lsp_types::PublishDiagnosticsParams {
-                    uri,
-                    diagnostics: diagnostics.clone(),
-                    version: None,
-                };
-                connection
-                    .sender
-                    .send(Message::Notification(Notification::new(
-                        lsp_types::notification::PublishDiagnostics::METHOD.to_string(),
-                        params,
-                    )))?;
-            }
-        }
+        let diagnostics = diags_by_file
+            .into_iter()
+            .filter_map(|(file_id, diagnostics)| {
+                let file = result.file_db.get(file_id).ok()?;
+                Some((
+                    path_to_uri(&file.absolute_path)?.as_str().to_owned(),
+                    diagnostics,
+                ))
+            })
+            .collect();
+        self.publish_diagnostics(connection, diagnostics)?;
 
         self.analysis = Some(result);
+        Ok(())
+    }
+
+    fn publish_diagnostics(
+        &mut self,
+        connection: &Connection,
+        mut diagnostics: HashMap<String, Vec<Diagnostic>>,
+    ) -> Result<(), Box<dyn Error + Sync + Send>> {
+        let diagnostic_uris = diagnostics
+            .iter()
+            .filter(|(_, diagnostics)| !diagnostics.is_empty())
+            .map(|(uri, _)| uri.clone())
+            .collect();
+        // A removed import is absent from the new file database. Explicitly
+        // clear any previous errors instead of leaving them in the editor.
+        for uri in &self.diagnostic_uris {
+            diagnostics.entry(uri.clone()).or_default();
+        }
+        for (uri, diagnostics) in diagnostics {
+            connection
+                .sender
+                .send(Message::Notification(Notification::new(
+                    lsp_types::notification::PublishDiagnostics::METHOD.to_owned(),
+                    lsp_types::PublishDiagnosticsParams {
+                        uri: Uri::from_str(&uri)?,
+                        diagnostics,
+                        version: None,
+                    },
+                )))?;
+        }
+        self.diagnostic_uris = diagnostic_uris;
         Ok(())
     }
 }
@@ -243,16 +272,6 @@ fn handle_notification(
             // Discard any analysis based on the closed buffer, then recheck from
             // disk so importing documents immediately see saved contents.
             state.analysis = None;
-            connection
-                .sender
-                .send(Message::Notification(Notification::new(
-                    lsp_types::notification::PublishDiagnostics::METHOD.to_owned(),
-                    lsp_types::PublishDiagnosticsParams {
-                        uri,
-                        diagnostics: vec![],
-                        version: None,
-                    },
-                )))?;
             state.recheck(connection)?;
         }
         _ => {}

@@ -5,6 +5,7 @@ fn state(root: &Path) -> ServerState {
     ServerState {
         documents: Rc::new(HashMap::new()),
         analysis: None,
+        diagnostic_uris: HashSet::new(),
         active_file_uri: None,
         workspace_root: root.to_owned(),
         root_file_override: None,
@@ -368,4 +369,84 @@ fn position_conversion_handles_utf16_crlf_and_line_boundaries() {
         Some(17)
     );
     assert_eq!(position_to_byte_offset(&file, Position::new(3, 0)), None);
+}
+
+fn diagnostics_for(client: &Connection, path: &Path) -> Option<Value> {
+    let uri = json!(path_to_uri(path).unwrap());
+    client
+        .receiver
+        .try_iter()
+        .filter_map(|message| match message {
+            Message::Notification(notification)
+                if notification.method == "textDocument/publishDiagnostics"
+                    && notification.params["uri"] == uri =>
+            {
+                Some(notification.params["diagnostics"].clone())
+            }
+            _ => None,
+        })
+        .last()
+}
+
+#[test]
+fn removing_an_import_clears_its_diagnostics() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let mut state = state(&root);
+    let (server, client) = Connection::memory();
+    let main = root.join("main.abra");
+    let helper = root.join("helper.abra");
+    std::fs::write(&helper, "let bad: int = \"wrong\"\n").unwrap();
+    let importer = "use helper\nlet x = 1\nx\n";
+    open(&server, &mut state, &main, importer);
+    assert!(!diagnostics_for(&client, &helper)
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .is_empty());
+
+    handle_notification(
+        &server,
+        &mut state,
+        Notification::new(
+            DidChangeTextDocument::METHOD.to_owned(),
+            json!({
+                "textDocument": {"uri": path_to_uri(&main).unwrap(), "version": 2},
+                "contentChanges": [{"text": "let x = 1\nx\n"}]
+            }),
+        ),
+    )
+    .unwrap();
+    assert_eq!(diagnostics_for(&client, &helper), Some(json!([])));
+    assert!(!state
+        .diagnostic_uris
+        .contains(path_to_uri(&helper).unwrap().as_str()));
+
+    // Reintroducing the import must publish real errors again.
+    open(&server, &mut state, &main, importer);
+    assert!(!diagnostics_for(&client, &helper)
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn closing_the_last_document_clears_imported_diagnostics() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let mut state = state(&root);
+    let (server, client) = Connection::memory();
+    let main = root.join("main.abra");
+    let helper = root.join("helper.abra");
+    std::fs::write(&helper, "let bad: int = \"wrong\"\n").unwrap();
+    open(&server, &mut state, &main, "use helper\nlet x = 1\n");
+    assert!(!diagnostics_for(&client, &helper)
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .is_empty());
+    close(&server, &mut state, &main);
+    assert_eq!(diagnostics_for(&client, &helper), Some(json!([])));
+    assert!(state.diagnostic_uris.is_empty());
 }
