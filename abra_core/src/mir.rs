@@ -55,7 +55,7 @@ pub(crate) enum ExprKind {
     Bool(bool),
     String(String),
     Array {
-        elements: Vec<Box<Expr>>,
+        elements: Vec<Expr>,
         element_ty: Monotype,
     },
     Block(Vec<Stmt>),
@@ -73,7 +73,7 @@ pub(crate) enum ExprKind {
         signature: Monotype,
     },
     Intrinsic(IntrinsicOperation, Vec<Expr>, Monotype),
-    Tuple(Vec<Box<Expr>>),
+    Tuple(Vec<Expr>),
     Struct(Vec<Expr>),
     EnumVariant {
         tag: usize,
@@ -150,14 +150,14 @@ pub(crate) struct Pat {
 pub(crate) enum PatKind {
     Wildcard,
     Binding,
-    Variant { tag: usize, fields: Vec<Box<Pat>> },
+    Variant { tag: usize, fields: Vec<Pat> },
     Void,
     Int(AbraInt),
     Float(String),
     Bool(bool),
     Str(String),
-    Tuple(Vec<Box<Pat>>),
-    Struct(Vec<Box<Pat>>),
+    Tuple(Vec<Pat>),
+    Struct(Vec<Pat>),
     Or(Box<Pat>, Box<Pat>),
 }
 

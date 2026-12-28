@@ -4,7 +4,6 @@
 
 // Rust addon API
 
-use crate::vm::{AbraInt, VmGreenThread};
 use crate::{
     FileAst, FileData, ItemKind, MockFileProvider,
     ast::{TypeDefKind, TypeKind},
@@ -13,7 +12,6 @@ use crate::{
 };
 use core::str;
 use std::{
-    ffi::{c_char, c_void},
     fs::{self, read_to_string},
     path::{Path, PathBuf},
     rc::Rc,
@@ -165,7 +163,7 @@ fn add_items_from_ast(ast: Rc<FileAst>, output: &mut String) -> usize {
                     let Some(ty) = &arg.ty else { panic!() };
                     if matches!(&*ty.kind, TypeKind::Void) {
                     } else {
-                        let tyname = name_of_ty(ty);
+                        let _tyname = name_of_ty(ty);
                         //                         swrite!(
                         //                             output,
                         //                             r#"let {} = <{}>::from_vm_unsafe(_vm);
@@ -177,12 +175,12 @@ fn add_items_from_ast(ast: Rc<FileAst>, output: &mut String) -> usize {
                 }
                 // call the user's implementation
                 let out_ty = &f.ret_type;
-                let out_ty_name = name_of_ty(out_ty);
-                if matches!(&*out_ty.kind, TypeKind::Void) {
-                    swrite!(output, "{}::{}(", package_name, f.name.v);
-                } else {
-                    swrite!(output, "{}::{}(", package_name, f.name.v);
-                }
+                let _out_ty_name = name_of_ty(out_ty);
+                // if matches!(&*out_ty.kind, TypeKind::Void) {
+                //     swrite!(output, "{}::{}(", package_name, f.name.v);
+                // } else {
+                swrite!(output, "{}::{}(", package_name, f.name.v);
+                // }
 
                 for arg in f.args.iter() {
                     let Some(typ) = &arg.ty else { panic!() };

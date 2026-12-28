@@ -458,10 +458,6 @@ impl Attribute {
         self.name.v == "foreign"
     }
 
-    pub(crate) fn is_foreign_native(&self) -> bool {
-        self.name.v == "foreign_native"
-    }
-
     pub(crate) fn is_host(&self) -> bool {
         self.name.v == "host"
     }

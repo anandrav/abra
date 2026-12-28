@@ -349,7 +349,7 @@ impl Translator {
         let id = NodeId::new();
 
         let kind = match &*expr.kind {
-            ExprKind::Variable(s) => match &self.statics.resolution_map[&expr.id] {
+            ExprKind::Variable(_s) => match &self.statics.resolution_map[&expr.id] {
                 Declaration::Var(_) => {
                     self.forward_name_resolution(expr.id, id, st);
                     mir::ExprKind::Variable
@@ -377,7 +377,7 @@ impl Translator {
                 mir::ExprKind::Array {
                     elements: elements
                         .iter()
-                        .map(|element| self.translate_expr(element, st, mono).into())
+                        .map(|element| self.translate_expr(element, st, mono))
                         .collect(),
                     element_ty: args[0].monotype().unwrap(),
                 }
@@ -567,7 +567,7 @@ impl Translator {
             ExprKind::Tuple(elems) => mir::ExprKind::Tuple(
                 elems
                     .iter()
-                    .map(|elem| self.translate_expr(elem, st, mono).into())
+                    .map(|elem| self.translate_expr(elem, st, mono))
                     .collect(),
             ),
             ExprKind::MemberAccess(receiver, name) => {
@@ -665,7 +665,7 @@ impl Translator {
                         pat: mir::Pat {
                             kind: mir::PatKind::Variant {
                                 tag,
-                                fields: vec![pat.into()],
+                                fields: vec![pat],
                             },
                             ty: branch_ty.clone(),
                             span: expr.loc.clone(),
@@ -814,7 +814,7 @@ impl Translator {
 
         let kind = match &*pat.kind {
             PatKind::Wildcard => mir::PatKind::Wildcard,
-            PatKind::Binding(s) => {
+            PatKind::Binding(_) => {
                 self.forward_name_resolution(pat.id, id, st);
                 mir::PatKind::Binding
             }
@@ -853,7 +853,7 @@ impl Translator {
                     tag: *variant,
                     fields: fields
                         .iter()
-                        .map(|field| self.translate_pat(field, st, mono).into())
+                        .map(|field| self.translate_pat(field, st, mono))
                         .collect(),
                 }
             }
@@ -865,7 +865,7 @@ impl Translator {
             PatKind::Tuple(elems) => mir::PatKind::Tuple(
                 elems
                     .iter()
-                    .map(|p| self.translate_pat(p, st, mono).into())
+                    .map(|p| self.translate_pat(p, st, mono))
                     .collect(),
             ),
             PatKind::Struct(name, fields) => {
@@ -892,7 +892,7 @@ impl Translator {
                 mir::PatKind::Struct(
                     fields
                         .iter()
-                        .map(|field| self.translate_pat(field, st, mono).into())
+                        .map(|field| self.translate_pat(field, st, mono))
                         .collect(),
                 )
             }
@@ -920,7 +920,7 @@ fn queue_function(desc: FuncDesc, st: &mut TranslatorState) -> u32 {
     id
 }
 
-fn parameter(name: &str, node: AstNode, ty: Monotype, st: &mut TranslatorState) -> mir::Parameter {
+fn parameter(_name: &str, node: AstNode, ty: Monotype, st: &mut TranslatorState) -> mir::Parameter {
     let id = NodeId::new();
     let span = node.location().clone();
     st.mir_context.resolution_map.insert(id, node);
