@@ -1,1 +1,0 @@
-../../target/{profile}/{library_prefix}abra_module_core{library_suffix}

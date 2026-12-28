@@ -20,6 +20,7 @@ mod bindings_common;
 pub mod environment;
 pub mod foreign_bindings;
 
+mod foreign_bindings_native;
 pub mod host_bindings;
 pub mod install;
 mod intrinsic;
@@ -35,7 +36,6 @@ mod translate_ast_to_mir;
 mod translate_helpers;
 mod variable_analysis;
 pub mod vm;
-mod foreign_bindings_native;
 
 use crate::lsp_helper::{declaration_location, extract_primary_from_diagnostic};
 use crate::statics::StaticsContext;
