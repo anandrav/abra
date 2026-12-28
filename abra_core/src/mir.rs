@@ -49,7 +49,7 @@ pub(crate) struct Expr {
 #[derive(Debug)]
 pub(crate) enum ExprKind {
     Nil,
-    Variable(String),
+    Variable,
     Int(i64),
     Float(String),
     Bool(bool),
@@ -149,7 +149,7 @@ pub(crate) struct Pat {
 #[derive(Debug)]
 pub(crate) enum PatKind {
     Wildcard,
-    Binding(String),
+    Binding,
     Variant { tag: usize, fields: Vec<Box<Pat>> },
     Void,
     Int(AbraInt),

@@ -352,7 +352,7 @@ impl Translator {
             ExprKind::Variable(s) => match &self.statics.resolution_map[&expr.id] {
                 Declaration::Var(_) => {
                     self.forward_name_resolution(expr.id, id, st);
-                    mir::ExprKind::Variable(s.clone())
+                    mir::ExprKind::Variable
                 }
                 Declaration::EnumVariant { variant, .. }
                     if !matches!(self.get_ty(mono, expr.node()), Some(Type::Function(..))) =>
@@ -816,7 +816,7 @@ impl Translator {
             PatKind::Wildcard => mir::PatKind::Wildcard,
             PatKind::Binding(s) => {
                 self.forward_name_resolution(pat.id, id, st);
-                mir::PatKind::Binding(s.clone())
+                mir::PatKind::Binding
             }
             PatKind::Variant(_, name, data) => {
                 let Declaration::EnumVariant { e, variant } =
@@ -926,7 +926,7 @@ fn parameter(name: &str, node: AstNode, ty: Monotype, st: &mut TranslatorState) 
     st.mir_context.resolution_map.insert(id, node);
     mir::Parameter {
         pat: mir::Pat {
-            kind: mir::PatKind::Binding(name.to_owned()),
+            kind: mir::PatKind::Binding,
             ty: ty.clone(),
             span,
             id,
@@ -953,13 +953,13 @@ fn temporary_binding(
     st.mir_context.resolution_map.insert(expr_id, source.node());
     (
         mir::Pat {
-            kind: mir::PatKind::Binding(name.to_owned()),
+            kind: mir::PatKind::Binding,
             ty,
             span: span.clone(),
             id: pat_id,
         },
         mir::Expr {
-            kind: mir::ExprKind::Variable(name.to_owned()),
+            kind: mir::ExprKind::Variable,
             span: span.clone(),
             id: expr_id,
         },

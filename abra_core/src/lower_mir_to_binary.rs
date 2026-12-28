@@ -1191,7 +1191,7 @@ impl LoweringContext {
                     PrefixOp::Not => Some(func.builder.ins().icmp_imm_s(IntCC::Equal, value, 0)),
                 }
             }
-            ExprKind::Variable(_) => {
+            ExprKind::Variable => {
                 let node = self.mir_context.resolution_map[&expr.id].clone();
                 return ControlFlow::Continue(
                     func.variables[&node]
@@ -1440,7 +1440,7 @@ impl LoweringContext {
     ) {
         let condition = match &pat.kind {
             PatKind::Wildcard | PatKind::Void => return,
-            PatKind::Binding(_) => {
+            PatKind::Binding => {
                 self.handle_pat_bindings(pat, values, func);
                 return;
             }
@@ -1546,7 +1546,7 @@ impl LoweringContext {
         func: &mut FunctionContext,
     ) {
         match &pat.kind {
-            PatKind::Binding(_) => {
+            PatKind::Binding => {
                 let node = self.mir_context.resolution_map[&pat.id].clone();
                 // Alternatives bind the same variable along different control-flow paths.
                 let variables = func.variables.entry(node).or_insert_with(|| {
@@ -1594,7 +1594,7 @@ impl LoweringContext {
                 Vec::new()
             }
             StmtKind::Assign(lhs, rhs) => match &lhs.kind {
-                ExprKind::Variable(_) => {
+                ExprKind::Variable => {
                     let value = self.lower_expr(rhs, func)?;
                     let node = self.mir_context.resolution_map[&lhs.id].clone();
                     for (&variable, &value) in func.variables[&node].iter().zip(value.iter()) {
