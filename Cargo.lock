@@ -82,6 +82,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "abra_module_test_ffi_native"
+version = "0.0.0"
+dependencies = [
+ "abra_core",
+]
+
+[[package]]
 name = "abra_runtime"
 version = "0.0.0"
 
@@ -983,6 +990,7 @@ version = "0.0.0"
 dependencies = [
  "abra_core",
  "abra_module_test_ffi",
+ "abra_module_test_ffi_native",
  "test_host_funcs",
  "utils",
 ]

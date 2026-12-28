@@ -7,6 +7,7 @@ license = "MPL-2.0"
 [dependencies]
 abra_core = { workspace = true }
 abra_module_test_ffi = { path = "modules/test_ffi/rust_project" }
+abra_module_test_ffi_native = { path = "modules/test_ffi_native/rust_project" }
 test_host_funcs = { path = "test_host_funcs" }
 utils = { workspace = true }
 

@@ -8,7 +8,7 @@ use crate::vm::{AbraInt, VmGreenThread};
 use crate::{
     FileAst, FileData, ItemKind, MockFileProvider,
     ast::{TypeDefKind, TypeKind},
-    bindings_common::{BindingFlavor, emit_enum_def, emit_struct_def, name_of_ty, run_formatter},
+    bindings_common::{name_of_ty, run_formatter},
     parse,
 };
 use core::str;
@@ -19,210 +19,9 @@ use std::{
     rc::Rc,
 };
 use utils::swrite;
-//
-// //
-// // C-compatible table of function pointers
-// //
-// #[repr(C)]
-// pub struct AbraVmFunctions {
-//     pub push_int: unsafe extern "C" fn(vm: *mut c_void, n: AbraInt),
-//     pub push_float: unsafe extern "C" fn(vm: *mut c_void, f: f64),
-//     pub push_bool: unsafe extern "C" fn(vm: *mut c_void, b: bool),
-//     pub pop_int: unsafe extern "C" fn(vm: *mut c_void) -> AbraInt,
-//     pub pop_float: unsafe extern "C" fn(vm: *mut c_void) -> f64,
-//     pub pop_bool: unsafe extern "C" fn(vm: *mut c_void) -> bool,
-//     pub pop: unsafe extern "C" fn(vm: *mut c_void),
-//     pub view_string: unsafe extern "C" fn(vm: *mut c_void) -> StringView,
-//     pub push_string: unsafe extern "C" fn(vm: *mut c_void, string_view: StringView),
-//     pub construct_struct: unsafe extern "C" fn(vm: *mut c_void, arity: usize),
-//     pub construct_array: unsafe extern "C" fn(vm: *mut c_void, len: usize),
-//     pub construct_variant: unsafe extern "C" fn(vm: *mut c_void, tag: u16),
-//     pub deconstruct_struct: unsafe extern "C" fn(vm: *mut c_void),
-//     pub deconstruct_array: unsafe extern "C" fn(vm: *mut c_void),
-//     pub deconstruct_variant: unsafe extern "C" fn(vm: *mut c_void),
-//     pub array_len: unsafe extern "C" fn(vm: *mut c_void) -> usize,
-// }
-//
-// pub const ABRA_VM_FUNCS: AbraVmFunctions = AbraVmFunctions {
-//     push_int: abra_vm_push_int,
-//     push_float: abra_vm_push_float,
-//     push_bool: abra_vm_push_bool,
-//     pop_int: abra_vm_pop_int,
-//     pop_float: abra_vm_pop_float,
-//     pop_bool: abra_vm_pop_bool,
-//     pop: abra_vm_pop,
-//     view_string: abra_vm_view_string,
-//     push_string: abra_vm_push_string,
-//     construct_struct: abra_vm_construct_struct,
-//     construct_array: abra_vm_construct_array,
-//     construct_variant: abra_vm_construct_variant,
-//     deconstruct_struct: abra_vm_deconstruct_struct,
-//     deconstruct_array: abra_vm_deconstruct_array,
-//     deconstruct_variant: abra_vm_deconstruct_enum,
-//     array_len: abra_vm_array_len,
-// };
-//
-// /// # Safety
-// /// vm: *mut c_void must be valid and non-null
-// #[unsafe(no_mangle)]
-// unsafe extern "C" fn abra_vm_push_int(vm: *mut c_void, n: AbraInt) {
-//     let vm = unsafe { (vm as *mut VmGreenThread).as_mut().unwrap() };
-//     vm.push_int(n);
-// }
-//
-// /// # Safety
-// /// vm: *mut c_void must be valid and non-null
-// #[unsafe(no_mangle)]
-// unsafe extern "C" fn abra_vm_push_float(vm: *mut c_void, f: f64) {
-//     let vm = unsafe { (vm as *mut VmGreenThread).as_mut().unwrap() };
-//     vm.push_float(f);
-// }
-//
-// /// # Safety
-// /// vm: *mut c_void must be valid and non-null
-// #[unsafe(no_mangle)]
-// unsafe extern "C" fn abra_vm_push_bool(vm: *mut c_void, b: bool) {
-//     let vm = unsafe { (vm as *mut VmGreenThread).as_mut().unwrap() };
-//     vm.push_bool(b);
-// }
-//
-// /// # Safety
-// /// vm: *mut c_void must be valid and non-null
-// #[unsafe(no_mangle)]
-// unsafe extern "C" fn abra_vm_pop_int(vm: *mut c_void) -> AbraInt {
-//     let vm = unsafe { (vm as *mut VmGreenThread).as_mut().unwrap() };
-//     let top = vm.top().get_int(vm);
-//     vm.pop();
-//     top
-// }
-//
-// /// # Safety
-// /// vm: *mut c_void must be valid and non-null
-// #[unsafe(no_mangle)]
-// unsafe extern "C" fn abra_vm_pop_float(vm: *mut c_void) -> f64 {
-//     let vm = unsafe { (vm as *mut VmGreenThread).as_mut().unwrap() };
-//     let top = vm.top().get_float(vm);
-//     vm.pop();
-//     top
-// }
-//
-// /// # Safety
-// /// vm: *mut c_void must be valid and non-null
-// #[unsafe(no_mangle)]
-// unsafe extern "C" fn abra_vm_pop_bool(vm: *mut c_void) -> bool {
-//     let vm = unsafe { (vm as *mut VmGreenThread).as_mut().unwrap() };
-//     let top = vm.top().get_bool(vm);
-//     vm.pop();
-//     top
-// }
-//
-// /// # Safety
-// /// vm: *mut c_void must be valid and non-null
-// #[unsafe(no_mangle)]
-// unsafe extern "C" fn abra_vm_pop(vm: *mut c_void) {
-//     let vm = unsafe { (vm as *mut VmGreenThread).as_mut().unwrap() };
-//     vm.pop();
-// }
-//
-// #[repr(C)]
-// pub struct StringView {
-//     pub ptr: *const c_char,
-//     pub len: usize,
-// }
-//
-// impl StringView {
-//     pub fn to_owned(self) -> String {
-//         unsafe {
-//             let byte_slice = std::slice::from_raw_parts(self.ptr as *const u8, self.len);
-//             str::from_utf8(byte_slice).unwrap().to_string()
-//         }
-//     }
-//
-//     pub fn from_string(s: &str) -> Self {
-//         StringView {
-//             ptr: s.as_ptr() as *const c_char,
-//             len: s.len(),
-//         }
-//     }
-// }
-//
-// /// # Safety
-// /// vm: *mut c_void must be valid and non-null
-// #[unsafe(no_mangle)]
-// unsafe extern "C" fn abra_vm_view_string(vm: *mut c_void) -> StringView {
-//     let vm = unsafe { (vm as *mut VmGreenThread).as_mut().unwrap() };
-//     let top = vm.top().view_string(vm);
-//     StringView {
-//         ptr: top.as_ptr() as *const c_char,
-//         len: top.len(),
-//     }
-// }
-//
-// /// # Safety
-// /// vm: *mut c_void must be valid and non-null
-// #[unsafe(no_mangle)]
-// unsafe extern "C" fn abra_vm_push_string(vm: *mut c_void, string_view: StringView) {
-//     let vm = unsafe { (vm as *mut VmGreenThread).as_mut().unwrap() };
-//     let s = string_view.to_owned();
-//     vm.push_str(s);
-// }
-//
-// /// # Safety
-// /// vm: *mut c_void must be valid and non-null
-// #[unsafe(no_mangle)]
-// unsafe extern "C" fn abra_vm_construct_struct(vm: *mut c_void, arity: usize) {
-//     let vm = unsafe { (vm as *mut VmGreenThread).as_mut().unwrap() };
-//     vm.construct_struct(arity);
-// }
-//
-// /// # Safety
-// /// vm: *mut c_void must be valid and non-null
-// #[unsafe(no_mangle)]
-// unsafe extern "C" fn abra_vm_construct_array(vm: *mut c_void, len: usize) {
-//     let vm = unsafe { (vm as *mut VmGreenThread).as_mut().unwrap() };
-//     vm.construct_array(len); // TODO: annoying conversions everywhere
-// }
-//
-// /// # Safety
-// /// vm: *mut c_void must be valid and non-null
-// #[unsafe(no_mangle)]
-// unsafe extern "C" fn abra_vm_construct_variant(vm: *mut c_void, tag: u16) {
-//     let vm = unsafe { (vm as *mut VmGreenThread).as_mut().unwrap() };
-//     vm.construct_variant(tag);
-// }
-//
-// /// # Safety
-// /// vm: *mut c_void must be valid and non-null
-// #[unsafe(no_mangle)]
-// unsafe extern "C" fn abra_vm_deconstruct_struct(vm: *mut c_void) {
-//     let vm = unsafe { (vm as *mut VmGreenThread).as_mut().unwrap() };
-//     vm.deconstruct_struct();
-// }
-//
-// /// # Safety
-// /// vm: *mut c_void must be valid and non-null
-// #[unsafe(no_mangle)]
-// unsafe extern "C" fn abra_vm_deconstruct_array(vm: *mut c_void) {
-//     let vm = unsafe { (vm as *mut VmGreenThread).as_mut().unwrap() };
-//     vm.deconstruct_array();
-// }
-//
-// /// # Safety
-// /// vm: *mut c_void must be valid and non-null
-// #[unsafe(no_mangle)]
-// unsafe extern "C" fn abra_vm_deconstruct_enum(vm: *mut c_void) {
-//     let vm = unsafe { (vm as *mut VmGreenThread).as_mut().unwrap() };
-//     vm.deconstruct_variant();
-// }
-//
-// /// # Safety
-// /// vm: *mut c_void must be valid and non-null
-// #[unsafe(no_mangle)]
-// unsafe extern "C" fn abra_vm_array_len(vm: *mut c_void) -> usize {
-//     let vm = unsafe { (vm as *mut VmGreenThread).as_mut().unwrap() };
-//     vm.array_len()
-// }
 
+use crate::ast::{EnumDef, StructDef};
+use crate::bindings_common::name_of_variant_data_ty;
 use crate::statics::StaticsContext;
 use std::env::current_dir;
 
@@ -273,7 +72,7 @@ pub fn generate_bindings_for_crate() {
     // write_footer
     {
         output.push_str(
-            r#" 
+            r#"
     }
 }
 "#,
@@ -291,14 +90,14 @@ fn write_header(output: &mut String, package_name: &str) {
     swrite!(
         output,
         r#"// This is @generated by Abra build system
-        
+
 mod {package_name};
 pub mod ffi {{
     pub mod {package_name} {{
     #[allow(unused)]
     use crate::{package_name};
     #[allow(unused)]
-    use abra_core::foreign_bindings::*;
+    use abra_core::foreign_bindings_native::*;
     #[allow(unused)]
     use abra_core::vm::AbraInt;
     #[allow(unused)]
@@ -314,11 +113,11 @@ fn add_items_from_ast(ast: Rc<FileAst>, output: &mut String) -> usize {
             ItemKind::TypeDef(tydef) => match tydef {
                 TypeDefKind::Struct(s) if s.attributes.iter().any(|a| a.is_foreign()) => {
                     num_items += 1;
-                    emit_struct_def(output, s, BindingFlavor::Foreign);
+                    emit_struct_def(output, s);
                 }
                 TypeDefKind::Enum(e) if e.attributes.iter().any(|a| a.is_foreign()) => {
                     num_items += 1;
-                    emit_enum_def(output, e, BindingFlavor::Foreign);
+                    emit_enum_def(output, e);
                 }
                 _ => {}
             },
@@ -339,27 +138,41 @@ fn add_items_from_ast(ast: Rc<FileAst>, output: &mut String) -> usize {
                 let symbol = make_foreign_func_name(&f.name.v, &elems);
 
                 swrite!(output, "#[unsafe(export_name = \"{symbol}\")]");
-                swrite!(
-                    output,
-                    "pub unsafe extern \"C\" fn {}(_vm: *mut c_void, vm_funcs: *const AbraVmFunctions) {{",
-                    f.name.v,
-                );
+                swrite!(output, "pub unsafe extern \"C\" fn {}(", f.name.v,);
+                for (i, arg) in f.args.iter().enumerate() {
+                    let Some(ty) = &arg.ty else { panic!() };
+                    if matches!(&*ty.kind, TypeKind::Void) {
+                    } else {
+                        let tyname = name_of_ty(ty);
+                        swrite!(output, "{}: {}", arg.name.v, tyname);
+                        //                         swrite!(
+                        //                             output,
+                        //                             r#"let {} = <{}>::from_vm_unsafe(_vm);
+                        // "#,
+                        //                             arg.name.v,
+                        //                             tyname
+                        //                         );
+                    }
+                    if i < f.args.len() - 1 {
+                        swrite!(output, ", ");
+                    }
+                }
+                swrite!(output, ") {{",);
                 output.push_str("unsafe {");
 
-                output.push_str("let _vm_funcs: &AbraVmFunctions = &*vm_funcs;");
                 // get args in reverse order
                 for arg in f.args.iter().rev() {
                     let Some(ty) = &arg.ty else { panic!() };
                     if matches!(&*ty.kind, TypeKind::Void) {
                     } else {
                         let tyname = name_of_ty(ty);
-                        swrite!(
-                            output,
-                            r#"let {} = <{}>::from_vm_unsafe(_vm, _vm_funcs);
-"#,
-                            arg.name.v,
-                            tyname
-                        );
+                        //                         swrite!(
+                        //                             output,
+                        //                             r#"let {} = <{}>::from_vm_unsafe(_vm);
+                        // "#,
+                        //                             arg.name.v,
+                        //                             tyname
+                        //                         );
                     }
                 }
                 // call the user's implementation
@@ -368,13 +181,7 @@ fn add_items_from_ast(ast: Rc<FileAst>, output: &mut String) -> usize {
                 if matches!(&*out_ty.kind, TypeKind::Void) {
                     swrite!(output, "{}::{}(", package_name, f.name.v);
                 } else {
-                    swrite!(
-                        output,
-                        "let ret: {} = {}::{}(",
-                        out_ty_name,
-                        package_name,
-                        f.name.v
-                    );
+                    swrite!(output, "{}::{}(", package_name, f.name.v);
                 }
 
                 for arg in f.args.iter() {
@@ -388,7 +195,7 @@ fn add_items_from_ast(ast: Rc<FileAst>, output: &mut String) -> usize {
                 output.push_str(");");
                 // push return value
                 if *out_ty.kind != TypeKind::Void {
-                    output.push_str("ret.to_vm_unsafe(_vm, _vm_funcs);");
+                    // output.push_str("ret.to_vm_unsafe(_vm);");
                 }
                 output.push('}');
                 output.push('}');
@@ -454,7 +261,7 @@ fn find_abra_files(
 
                     output.push_str(
                         r#" #[allow(unused)]
-                        use abra_core::foreign_bindings::*;
+                        use abra_core::foreign_bindings_native::*;
                         #[allow(unused)]
                         use abra_core::vm::AbraInt;
                         #[allow(unused)]
@@ -483,233 +290,146 @@ pub(crate) fn make_foreign_func_name(base_name: &str, qualifiers: &[&str]) -> St
     symbol
 }
 
-// pub trait VmFfiType {
-//     /// # Safety
-//     /// vm is non-null and valid
-//     unsafe fn from_vm_unsafe(vm: *mut c_void, vm_funcs: &AbraVmFunctions) -> Self;
-//
-//     /// # Safety
-//     /// vm is non-null and valid
-//     unsafe fn to_vm_unsafe(self, vm: *mut c_void, vm_funcs: &AbraVmFunctions);
-// }
-//
-// impl VmFfiType for AbraInt {
-//     unsafe fn from_vm_unsafe(vm: *mut c_void, vm_funcs: &AbraVmFunctions) -> Self {
-//         unsafe { (vm_funcs.pop_int)(vm) }
-//     }
-//
-//     unsafe fn to_vm_unsafe(self, vm: *mut c_void, vm_funcs: &AbraVmFunctions) {
-//         unsafe {
-//             (vm_funcs.push_int)(vm, self);
-//         }
-//     }
-// }
-//
-// impl VmFfiType for f64 {
-//     unsafe fn from_vm_unsafe(vm: *mut c_void, vm_funcs: &AbraVmFunctions) -> Self {
-//         unsafe { (vm_funcs.pop_float)(vm) }
-//     }
-//
-//     unsafe fn to_vm_unsafe(self, vm: *mut c_void, vm_funcs: &AbraVmFunctions) {
-//         unsafe {
-//             (vm_funcs.push_float)(vm, self);
-//         }
-//     }
-// }
-//
-// impl VmFfiType for bool {
-//     unsafe fn from_vm_unsafe(vm: *mut c_void, vm_funcs: &AbraVmFunctions) -> Self {
-//         unsafe { (vm_funcs.pop_bool)(vm) }
-//     }
-//
-//     unsafe fn to_vm_unsafe(self, vm: *mut c_void, vm_funcs: &AbraVmFunctions) {
-//         unsafe {
-//             (vm_funcs.push_bool)(vm, self);
-//         }
-//     }
-// }
-//
-// impl VmFfiType for String {
-//     unsafe fn from_vm_unsafe(vm: *mut c_void, vm_funcs: &AbraVmFunctions) -> Self {
-//         unsafe {
-//             let string_view = (vm_funcs.view_string)(vm);
-//             let content = string_view.to_owned();
-//             (vm_funcs.pop)(vm);
-//             content
-//         }
-//     }
-//
-//     unsafe fn to_vm_unsafe(self, vm: *mut c_void, vm_funcs: &AbraVmFunctions) {
-//         unsafe {
-//             let string_view = StringView::from_string(&self);
-//             (vm_funcs.push_string)(vm, string_view);
-//         }
-//     }
-// }
-//
-// // WARNING: In lots of situations, Abra `void` type doesn't take up space on the stack
-// // This conversion is only used when converting an enum like, for instance, result<void, string>
-// // This is because enum variants always need a Value, even if the value is `nil`
-// impl VmFfiType for () {
-//     unsafe fn from_vm_unsafe(vm: *mut c_void, vm_funcs: &AbraVmFunctions) -> Self {
-//         unsafe {
-//             (vm_funcs.pop)(vm);
-//         }
-//     }
-//
-//     unsafe fn to_vm_unsafe(self, vm: *mut c_void, vm_funcs: &AbraVmFunctions) {
-//         unsafe {
-//             (vm_funcs.push_int)(vm, 0);
-//         }
-//     }
-// }
-//
-// impl<T> VmFfiType for Option<T>
-// where
-//     T: VmFfiType,
-// {
-//     unsafe fn from_vm_unsafe(vm: *mut c_void, vm_funcs: &AbraVmFunctions) -> Self {
-//         unsafe {
-//             (vm_funcs.deconstruct_variant)(vm);
-//             let tag = (vm_funcs.pop_int)(vm);
-//             match tag {
-//                 0 => {
-//                     let t = T::from_vm_unsafe(vm, vm_funcs);
-//                     Some(t)
-//                 }
-//                 1 => {
-//                     <() as VmFfiType>::from_vm_unsafe(vm, vm_funcs);
-//                     None
-//                 }
-//                 _ => panic!("unexpected tag for Option type {tag}"),
-//             }
-//         }
-//     }
-//
-//     unsafe fn to_vm_unsafe(self, vm: *mut c_void, vm_funcs: &AbraVmFunctions) {
-//         unsafe {
-//             match self {
-//                 Some(t) => {
-//                     t.to_vm_unsafe(vm, vm_funcs);
-//                     (vm_funcs.construct_variant)(vm, 0);
-//                 }
-//                 None => {
-//                     // TODO: remove need for this dummy value
-//                     ().to_vm_unsafe(vm, vm_funcs);
-//                     (vm_funcs.construct_variant)(vm, 1);
-//                 }
-//             }
-//         }
-//     }
-// }
-//
-// impl<T, E> VmFfiType for Result<T, E>
-// where
-//     T: VmFfiType,
-//     E: VmFfiType,
-// {
-//     unsafe fn from_vm_unsafe(vm: *mut c_void, vm_funcs: &AbraVmFunctions) -> Self {
-//         unsafe {
-//             (vm_funcs.deconstruct_variant)(vm);
-//             let tag = (vm_funcs.pop_int)(vm);
-//             match tag {
-//                 0 => {
-//                     let t = T::from_vm_unsafe(vm, vm_funcs);
-//                     Ok(t)
-//                 }
-//                 1 => {
-//                     let e = E::from_vm_unsafe(vm, vm_funcs);
-//                     Err(e)
-//                 }
-//                 _ => panic!("unexpected tag for Result type {tag}"),
-//             }
-//         }
-//     }
-//
-//     unsafe fn to_vm_unsafe(self, vm: *mut c_void, vm_funcs: &AbraVmFunctions) {
-//         unsafe {
-//             match self {
-//                 Ok(t) => {
-//                     t.to_vm_unsafe(vm, vm_funcs);
-//                     (vm_funcs.construct_variant)(vm, 0);
-//                 }
-//                 Err(e) => {
-//                     e.to_vm_unsafe(vm, vm_funcs);
-//                     (vm_funcs.construct_variant)(vm, 1);
-//                 }
-//             }
-//         }
-//     }
-// }
-//
-// impl<T> VmFfiType for Vec<T>
-// where
-//     T: VmFfiType,
-// {
-//     unsafe fn from_vm_unsafe(vm: *mut c_void, vm_funcs: &AbraVmFunctions) -> Self {
-//         unsafe {
-//             let len = (vm_funcs.array_len)(vm);
-//             (vm_funcs.deconstruct_array)(vm);
-//             let mut ret = vec![];
-//             for _ in 0..len {
-//                 let val = <T>::from_vm_unsafe(vm, vm_funcs);
-//                 ret.push(val);
-//             }
-//             ret
-//         }
-//     }
-//     unsafe fn to_vm_unsafe(self, vm: *mut c_void, vm_funcs: &AbraVmFunctions) {
-//         unsafe {
-//             let len = self.len();
-//             for elem in self.into_iter() {
-//                 elem.to_vm_unsafe(vm, vm_funcs);
-//             }
-//             (vm_funcs.construct_array)(vm, len);
-//         }
-//     }
-// }
+pub(crate) fn emit_struct_def(output: &mut String, s: &StructDef) {
+    swrite!(
+        output,
+        r#"#[allow(dead_code)]
+pub struct {} {{
+"#,
+        s.name.v
+    );
+    for field in &s.fields {
+        let tyname = name_of_ty(&field.ty);
+        swrite!(
+            output,
+            r#"pub {}: {},
+"#,
+            field.name.v,
+            tyname
+        );
+    }
+    output.push('}');
 
-// macro_rules! replace_expr {
-//     ($t:tt, $e:expr_2021) => {
-//         $e
-//     };
-// }
-//
-// macro_rules! tuple_impls {
-//     ( $( $name:ident ),+ $(,)? ) => {
-//         impl< $($name: VmFfiType),+ > VmFfiType for ( $($name,)+ ) {
-//             unsafe fn from_vm_unsafe(vm: *mut c_void, vm_funcs: &AbraVmFunctions) -> Self { unsafe {
-//                 // Deconstruct the tuple on the VM.
-//                 (vm_funcs.deconstruct_struct)(vm);
-//                 // Pop values in normal order.
-//                 #[allow(non_snake_case)]
-//                 let ($($name,)+) = ($( $name::from_vm_unsafe(vm, vm_funcs), )+);
-//                 ($($name,)+)
-//             }}
-//             unsafe fn to_vm_unsafe(self, vm: *mut c_void, vm_funcs: &AbraVmFunctions) { unsafe {
-//                 // Destructure the tuple.
-//                 #[allow(non_snake_case)]
-//                 let ($($name,)+) = self;
-//                 // Push each element onto the VM in order.
-//                 $( $name.to_vm_unsafe(vm, vm_funcs); )+
-//                 // Count the number of elements in the tuple.
-//                 let count: usize = [$( replace_expr!($name, 1) ),+].len();
-//                 // Reconstruct the tuple on the VM.
-//                 (vm_funcs.construct_struct)(vm, count);
-//             }}
-//         }
-//     };
-// }
-//
-// tuple_impls!(A);
-// tuple_impls!(A, B);
-// tuple_impls!(A, B, C);
-// tuple_impls!(A, B, C, D);
-// tuple_impls!(A, B, C, D, E);
-// tuple_impls!(A, B, C, D, E, F);
-// tuple_impls!(A, B, C, D, E, F, G);
-// tuple_impls!(A, B, C, D, E, F, G, H);
-// tuple_impls!(A, B, C, D, E, F, G, H, I);
-// tuple_impls!(A, B, C, D, E, F, G, H, I, J);
-// tuple_impls!(A, B, C, D, E, F, G, H, I, J, K);
-// tuple_impls!(A, B, C, D, E, F, G, H, I, J, K, L);
+    //     swrite!(
+    //         output,
+    //         r#"impl {} for {} {{
+    // "#,
+    //         "trait_name_go_here",
+    //         // flavor.trait_name(),
+    //         s.name.v
+    //     );
+    //     // swrite!(output, "{} {{", flavor.vm_from_sig());
+    //     // flavor.open_body(output);
+    //     // flavor.deconstruct_struct(output);
+    //     for field in s.fields.iter() {
+    //         if !matches!(&*field.ty.kind, TypeKind::Void) {
+    //             let tyname = name_of_ty(&field.ty);
+    //             swrite!(output, "let {}: {tyname} = ", field.name.v);
+    //             // flavor.vm_from_call(output, &tyname);
+    //             output.push(';');
+    //         }
+    //     }
+    //     output.push_str("Self {");
+    //     for field in &s.fields {
+    //         if matches!(&*field.ty.kind, TypeKind::Void) {
+    //             swrite!(output, "{}: (),", field.name.v);
+    //         } else {
+    //             swrite!(output, "{},", field.name.v);
+    //         }
+    //     }
+    //     output.push('}');
+    //     output.push('}');
+    //     output.push('}');
+    //
+    //     // swrite!(output, "{} {{", flavor.to_vm_sig());
+    //     // flavor.open_body(output);
+    //     for field in s.fields.iter() {
+    //         if !matches!(&*field.ty.kind, TypeKind::Void) {
+    //             // flavor.to_vm_call(output, &format!("self.{}", field.name.v));
+    //         }
+    //     }
+    //
+    //     let nfields = s
+    //         .fields
+    //         .iter()
+    //         .filter(|field| !matches!(&*field.ty.kind, TypeKind::Void))
+    //         .count();
+    //     // flavor.construct_struct(output, nfields);
+
+    // output.push('}');
+    // output.push('}');
+    // output.push('}');
+}
+
+pub(crate) fn emit_enum_def(output: &mut String, e: &EnumDef) {
+    swrite!(
+        output,
+        r#"#[allow(dead_code)]
+pub enum {} {{
+"#,
+        e.name.v
+    );
+    for variant in &e.variants {
+        swrite!(output, "{}", variant.ctor.v);
+        if !variant.fields.is_empty() {
+            output.push('(');
+            output.push_str(&name_of_variant_data_ty(&variant.fields));
+            output.push(')');
+        }
+        output.push(',');
+    }
+    output.push('}');
+
+    //     swrite!(
+    //         output,
+    //         r#"impl {} for {} {{
+    // "#,
+    //         // flavor.trait_name(),
+    //         e.name.v
+    //     );
+    //     swrite!(output, "{} {{", flavor.vm_from_sig());
+    //     flavor.open_body(output);
+    //     flavor.deconstruct_variant(output);
+    //     output.push_str("let tag = ");
+    //     flavor.pop_int(output);
+    //     output.push(';');
+    //     output.push_str("match tag {");
+    //     for (i, variant) in e.variants.iter().enumerate() {
+    //         swrite!(output, "{i} => {{");
+    //         if !variant.fields.is_empty() {
+    //             let tyname = name_of_variant_data_ty(&variant.fields);
+    //             swrite!(output, "let value: {tyname} = ");
+    //             flavor.vm_from_call(output, &tyname);
+    //             output.push(';');
+    //             swrite!(output, "{}::{}(value)", e.name.v, variant.ctor.v);
+    //         } else {
+    //             flavor.pop_discard(output);
+    //             swrite!(output, "{}::{}", e.name.v, variant.ctor.v);
+    //         }
+    //         output.push('}');
+    //     }
+    //     output.push_str(r#"_ => panic!("unexpected tag encountered: {tag}")"#);
+    //     output.push('}');
+    //     output.push('}');
+    //     output.push('}');
+    //
+    //     swrite!(output, "{} {{", flavor.to_vm_sig());
+    //     flavor.open_body(output);
+    //     output.push_str("match self {");
+    //     for (i, variant) in e.variants.iter().enumerate() {
+    //         if !variant.fields.is_empty() {
+    //             swrite!(output, "{}::{}(value) => {{", e.name.v, variant.ctor.v);
+    //             // flavor.to_vm_call(output, "value");
+    //             flavor.construct_variant(output, i);
+    //         } else {
+    //             swrite!(output, "{}::{} => {{", e.name.v, variant.ctor.v);
+    //             flavor.push_dummy(output);
+    //             flavor.construct_variant(output, i);
+    //         }
+    //         output.push('}');
+    //     }
+    //     output.push('}');
+    // output.push('}');
+    // output.push('}');
+    // output.push('}');
+}
