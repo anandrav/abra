@@ -19,11 +19,13 @@ use lsp_types::{
     DiagnosticSeverity, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
     DidOpenTextDocumentParams, GotoDefinitionResponse, Hover, HoverContents,
     HoverProviderCapability, InitializeParams, Location, MarkupContent, MarkupKind, OneOf,
-    Position, PositionEncodingKind, Range, ServerCapabilities, TextDocumentSyncCapability,
-    TextDocumentSyncKind, TextDocumentSyncOptions, Uri,
+    Position, PositionEncodingKind, Range, ServerCapabilities, TextDocumentPositionParams,
+    TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions, Uri,
 };
 
-fn main() -> Result<(), Box<dyn Error + Sync + Send>> {
+type ServerResult = Result<(), Box<dyn Error + Send + Sync>>;
+
+fn main() -> ServerResult {
     eprintln!("abra-lsp: starting");
 
     let (connection, io_threads) = Connection::stdio();
@@ -57,24 +59,20 @@ fn main() -> Result<(), Box<dyn Error + Sync + Send>> {
     Ok(())
 }
 
-fn main_loop(
-    connection: &Connection,
-    init_params: InitializeParams,
-) -> Result<(), Box<dyn Error + Sync + Send>> {
-    let standard_modules_dir = init_params
-        .initialization_options
-        .as_ref()
-        .and_then(|opts| opts.get("standardModulesDir"))
-        .and_then(|v| v.as_str())
+fn main_loop(connection: &Connection, init_params: InitializeParams) -> ServerResult {
+    let option = |key: &str| {
+        init_params
+            .initialization_options
+            .as_ref()?
+            .get(key)?
+            .as_str()
+    };
+    let standard_modules_dir = option("standardModulesDir")
         .map(PathBuf::from)
         .unwrap_or_else(abra_core::install::standard_modules_dir);
 
     // Optional override: if set, always compile from this root file instead of the active file
-    let root_file_override = init_params
-        .initialization_options
-        .as_ref()
-        .and_then(|opts| opts.get("rootFile"))
-        .and_then(|v| v.as_str())
+    let root_file_override = option("rootFile")
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string());
 
@@ -125,8 +123,8 @@ struct ServerState {
     analysis: Option<LspAnalysisResult>,
     /// Files whose last published diagnostics were nonempty.
     diagnostic_uris: HashSet<String>,
-    /// URI of the most recently opened/changed file
-    active_file_uri: Option<String>,
+    /// URI of the file currently being analyzed.
+    active_file_uri: Option<Uri>,
     workspace_root: PathBuf,
     /// If set, always compile from this file instead of the active file
     root_file_override: Option<String>,
@@ -134,25 +132,19 @@ struct ServerState {
 }
 
 impl ServerState {
-    fn recheck(&mut self, connection: &Connection) -> Result<(), Box<dyn Error + Sync + Send>> {
+    fn recheck(&mut self, connection: &Connection) -> ServerResult {
         // Determine root file: use override if set, otherwise the active file
         let (root_file_name, root_dir) = if let Some(ref override_name) = self.root_file_override {
             (override_name.clone(), self.workspace_root.clone())
-        } else if let Some(ref uri_str) = self.active_file_uri {
-            let uri = Uri::from_str(uri_str).ok();
-            let path = uri.as_ref().and_then(uri_to_path);
-            match path {
-                Some(p) => {
-                    let file_name = p
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .to_string();
-                    let dir = p.parent().unwrap_or(&self.workspace_root).to_owned();
-                    (file_name, dir)
-                }
-                None => return Ok(()),
-            }
+        } else if let Some(uri) = &self.active_file_uri {
+            let Some(path) = uri_to_path(uri) else { return Ok(()) };
+            let file_name = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            let dir = path.parent().unwrap_or(&self.workspace_root).to_owned();
+            (file_name, dir)
         } else {
             self.analysis = None;
             return self.publish_diagnostics(connection, HashMap::new());
@@ -165,37 +157,27 @@ impl ServerState {
         };
 
         let result = abra_core::check_lsp(&root_file_name, Box::new(file_provider));
-        let errors = result.errors();
-
         // Group errors by file, ensuring every file gets an entry (to clear old diagnostics)
-        let mut diags_by_file: HashMap<u32, Vec<Diagnostic>> = HashMap::new();
-        for file_id in 0..result.file_db.files.len() as u32 {
-            diags_by_file.entry(file_id).or_default();
+        let mut diags_by_file = vec![Vec::new(); result.file_db.files.len()];
+        for error in result.errors() {
+            let Ok(file_data) = result.file_db.get(error.file_id) else { continue };
+            diags_by_file[error.file_id as usize].push(Diagnostic {
+                range: Range {
+                    start: byte_offset_to_position(file_data, error.range.start),
+                    end: byte_offset_to_position(file_data, error.range.end),
+                },
+                severity: Some(DiagnosticSeverity::ERROR),
+                message: error.message,
+                ..Default::default()
+            });
         }
 
-        for error in &errors {
-            let file_data = match result.file_db.get(error.file_id) {
-                Ok(f) => f,
-                Err(_) => continue,
-            };
-            let start = byte_offset_to_position(file_data, error.range.start);
-            let end = byte_offset_to_position(file_data, error.range.end);
-
-            diags_by_file
-                .entry(error.file_id)
-                .or_default()
-                .push(Diagnostic {
-                    range: Range { start, end },
-                    severity: Some(DiagnosticSeverity::ERROR),
-                    message: error.message.clone(),
-                    ..Default::default()
-                });
-        }
-
-        let diagnostics = diags_by_file
-            .into_iter()
-            .filter_map(|(file_id, diagnostics)| {
-                let file = result.file_db.get(file_id).ok()?;
+        let diagnostics = result
+            .file_db
+            .files
+            .iter()
+            .zip(diags_by_file)
+            .filter_map(|(file, diagnostics)| {
                 Some((
                     path_to_uri(&file.absolute_path)?.as_str().to_owned(),
                     diagnostics,
@@ -212,7 +194,7 @@ impl ServerState {
         &mut self,
         connection: &Connection,
         mut diagnostics: HashMap<String, Vec<Diagnostic>>,
-    ) -> Result<(), Box<dyn Error + Sync + Send>> {
+    ) -> ServerResult {
         let diagnostic_uris = diagnostics
             .iter()
             .filter(|(_, diagnostics)| !diagnostics.is_empty())
@@ -244,30 +226,34 @@ fn handle_notification(
     connection: &Connection,
     state: &mut ServerState,
     not: Notification,
-) -> Result<(), Box<dyn Error + Sync + Send>> {
+) -> ServerResult {
     match not.method.as_str() {
         DidOpenTextDocument::METHOD => {
             let params: DidOpenTextDocumentParams = serde_json::from_value(not.params)?;
-            let uri_str = params.text_document.uri.as_str().to_string();
-            Rc::make_mut(&mut state.documents).insert(uri_str.clone(), params.text_document.text);
-            state.active_file_uri = Some(uri_str);
+            let uri = params.text_document.uri;
+            Rc::make_mut(&mut state.documents)
+                .insert(uri.as_str().to_owned(), params.text_document.text);
+            state.active_file_uri = Some(uri);
             state.recheck(connection)?;
         }
         DidChangeTextDocument::METHOD => {
             let params: DidChangeTextDocumentParams = serde_json::from_value(not.params)?;
-            let uri_str = params.text_document.uri.as_str().to_string();
+            let uri = params.text_document.uri;
             if let Some(change) = params.content_changes.into_iter().last() {
-                Rc::make_mut(&mut state.documents).insert(uri_str.clone(), change.text);
+                Rc::make_mut(&mut state.documents).insert(uri.as_str().to_owned(), change.text);
             }
-            state.active_file_uri = Some(uri_str);
+            state.active_file_uri = Some(uri);
             state.recheck(connection)?;
         }
         DidCloseTextDocument::METHOD => {
             let params: DidCloseTextDocumentParams = serde_json::from_value(not.params)?;
             let uri = params.text_document.uri;
             Rc::make_mut(&mut state.documents).remove(uri.as_str());
-            if state.active_file_uri.as_deref() == Some(uri.as_str()) {
-                state.active_file_uri = state.documents.keys().next().cloned();
+            if state.active_file_uri.as_ref() == Some(&uri) {
+                state.active_file_uri = state
+                    .documents
+                    .keys()
+                    .find_map(|uri| Uri::from_str(uri).ok());
             }
             // Discard any analysis based on the closed buffer, then recheck from
             // disk so importing documents immediately see saved contents.
@@ -279,83 +265,59 @@ fn handle_notification(
     Ok(())
 }
 
-fn handle_request(
-    connection: &Connection,
-    state: &mut ServerState,
-    req: Request,
-) -> Result<(), Box<dyn Error + Sync + Send>> {
-    // Returning to an already-open editor does not send didOpen/didChange. Ensure
-    // requests use an analysis containing their document, rather than whichever
-    // unrelated file was most recently edited. Keep the configured root override.
-    if matches!(
+fn handle_request(connection: &Connection, state: &mut ServerState, req: Request) -> ServerResult {
+    if !matches!(
         req.method.as_str(),
         GotoDefinition::METHOD | HoverRequest::METHOD | Completion::METHOD
     ) {
-        if let Some(uri) = req
-            .params
-            .get("textDocument")
-            .and_then(|doc| doc.get("uri"))
-            .and_then(|uri| uri.as_str())
-            .and_then(|uri| Uri::from_str(uri).ok())
+        return Ok(());
+    }
+    // These requests all carry the same document/position fields. Their other
+    // fields (completion context and progress tokens) are not used by this server.
+    let position: TextDocumentPositionParams = serde_json::from_value(req.params)?;
+    // Returning to an already-open editor does not send didOpen/didChange. Ensure
+    // requests use an analysis containing their document, rather than whichever
+    // unrelated file was most recently edited. Keep the configured root override.
+    if let Some(path) = uri_to_path(&position.text_document.uri) {
+        if state
+            .analysis
+            .as_ref()
+            .and_then(|analysis| analysis.file_id_for_path(&path))
+            .is_none()
         {
-            if let Some(path) = uri_to_path(&uri) {
-                if state
-                    .analysis
-                    .as_ref()
-                    .and_then(|analysis| analysis.file_id_for_path(&path))
-                    .is_none()
-                {
-                    state.active_file_uri = Some(uri.as_str().to_owned());
-                    state.recheck(connection)?;
-                }
-            }
+            state.active_file_uri = Some(position.text_document.uri.clone());
+            state.recheck(connection)?;
         }
     }
 
-    fn respond<R: lsp_types::request::Request>(
-        connection: &Connection,
-        req: Request,
-        handler: impl FnOnce(&R::Params) -> R::Result,
-    ) -> Result<(), Box<dyn Error + Sync + Send>> {
-        let (id, params) = req.extract(R::METHOD)?;
-        let result = handler(&params);
-        connection
-            .sender
-            .send(Message::Response(Response::new_ok(id, result)))?;
-        Ok(())
-    }
-
-    match req.method.as_str() {
-        GotoDefinition::METHOD => {
-            respond::<GotoDefinition>(connection, req, |p| go_to_definition(state, p))
-        }
-        HoverRequest::METHOD => respond::<HoverRequest>(connection, req, |p| hover(state, p)),
-        Completion::METHOD => respond::<Completion>(connection, req, |p| completion(state, p)),
-        _ => Ok(()),
-    }
+    let response = match req.method.as_str() {
+        GotoDefinition::METHOD => Response::new_ok(req.id, go_to_definition(state, &position)),
+        HoverRequest::METHOD => Response::new_ok(req.id, hover(state, &position)),
+        Completion::METHOD => Response::new_ok(req.id, completion(state, &position)),
+        _ => unreachable!(),
+    };
+    connection.sender.send(Message::Response(response))?;
+    Ok(())
 }
 
 /// Resolve a text document position to an analysis result, file ID, and byte offset.
 fn resolve_position<'a>(
     state: &'a ServerState,
-    uri: &Uri,
-    position: Position,
+    position: &TextDocumentPositionParams,
 ) -> Option<(&'a LspAnalysisResult, u32, usize)> {
     let analysis = state.analysis.as_ref()?;
-    let file_path = uri_to_path(uri)?;
+    let file_path = uri_to_path(&position.text_document.uri)?;
     let file_id = analysis.file_id_for_path(&file_path)?;
     let file_data = analysis.file_db.get(file_id).ok()?;
-    let offset = position_to_byte_offset(file_data, position)?;
+    let offset = position_to_byte_offset(file_data, position.position)?;
     Some((analysis, file_id, offset))
 }
 
 fn go_to_definition(
     state: &ServerState,
-    params: &lsp_types::GotoDefinitionParams,
+    position: &TextDocumentPositionParams,
 ) -> Option<GotoDefinitionResponse> {
-    let pos = &params.text_document_position_params;
-    let (analysis, file_id, offset) =
-        resolve_position(state, &pos.text_document.uri, pos.position)?;
+    let (analysis, file_id, offset) = resolve_position(state, position)?;
 
     let def = analysis.definition_at(file_id, offset)?;
     let def_file = analysis.file_db.get(def.file_id).ok()?;
@@ -368,10 +330,8 @@ fn go_to_definition(
     }))
 }
 
-fn hover(state: &ServerState, params: &lsp_types::HoverParams) -> Option<Hover> {
-    let pos = &params.text_document_position_params;
-    let (analysis, file_id, offset) =
-        resolve_position(state, &pos.text_document.uri, pos.position)?;
+fn hover(state: &ServerState, position: &TextDocumentPositionParams) -> Option<Hover> {
+    let (analysis, file_id, offset) = resolve_position(state, position)?;
 
     let type_str = analysis.type_at(file_id, offset)?;
 
@@ -386,11 +346,9 @@ fn hover(state: &ServerState, params: &lsp_types::HoverParams) -> Option<Hover> 
 
 fn completion(
     state: &ServerState,
-    params: &lsp_types::CompletionParams,
+    position: &TextDocumentPositionParams,
 ) -> Option<CompletionResponse> {
-    let pos = &params.text_document_position;
-    let (analysis, file_id, offset) =
-        resolve_position(state, &pos.text_document.uri, pos.position)?;
+    let (analysis, file_id, offset) = resolve_position(state, position)?;
 
     let candidates = analysis.completions_at(file_id, offset);
     if candidates.is_empty() {
@@ -424,48 +382,33 @@ struct LspFileProvider {
 
 impl FileProvider for LspFileProvider {
     fn search_for_file(&self, path: &Path, is_root: bool) -> Result<FileData, Box<dyn Error>> {
-        let mut package_name = path.to_owned();
-        package_name.set_extension("");
-
-        let absolute_path = if path.is_absolute() {
-            path.to_owned()
-        } else {
-            self.workspace_root.join(path)
-        };
-
-        // Check open documents first (by matching URI)
-        if let Some(uri) = path_to_uri(&absolute_path) {
-            if let Some(contents) = self.documents.get(uri.as_str()) {
-                return Ok(FileData::new(package_name, absolute_path, contents.clone()));
+        // Check the workspace first, then standard modules for imports. Each
+        // location prefers its open buffer over the file on disk.
+        let paths = std::iter::once(self.workspace_root.join(path))
+            .chain((!is_root).then(|| self.standard_modules_dir.join(path)));
+        for absolute_path in paths {
+            let contents = path_to_uri(&absolute_path)
+                .and_then(|uri| self.documents.get(uri.as_str()).cloned())
+                .or_else(|| std::fs::read_to_string(&absolute_path).ok());
+            if let Some(contents) = contents {
+                return Ok(FileData::new(
+                    path.with_extension(""),
+                    absolute_path,
+                    contents,
+                ));
             }
         }
 
-        // Fall back to disk (in workspace root dir)
-        if let Ok(contents) = std::fs::read_to_string(&absolute_path) {
-            return Ok(FileData::new(package_name, absolute_path, contents));
-        }
-
-        if is_root {
-            return Err(format!(
+        Err(if is_root {
+            format!(
                 "could not find root file `{}` in `{}`",
                 path.display(),
                 self.workspace_root.display()
             )
-            .into());
+        } else {
+            format!("could not find file `{}`", path.display())
         }
-
-        // Check standard modules
-        let modules_path = self.standard_modules_dir.join(path);
-        if let Some(uri) = path_to_uri(&modules_path) {
-            if let Some(contents) = self.documents.get(uri.as_str()) {
-                return Ok(FileData::new(package_name, modules_path, contents.clone()));
-            }
-        }
-        if let Ok(contents) = std::fs::read_to_string(&modules_path) {
-            return Ok(FileData::new(package_name, modules_path, contents));
-        }
-
-        Err(format!("could not find file `{}`", path.display()).into())
+        .into())
     }
 }
 

@@ -1,10 +1,5 @@
 import * as vscode from "vscode";
-import {
-  LanguageClient,
-  LanguageClientOptions,
-  ServerOptions,
-  TransportKind,
-} from "vscode-languageclient/node";
+import { LanguageClient, TransportKind } from "vscode-languageclient/node";
 
 let client: LanguageClient | undefined;
 let lifecycle: Promise<void> = Promise.resolve();
@@ -12,33 +7,17 @@ let deactivating = false;
 
 function createClient(): LanguageClient {
   const config = vscode.workspace.getConfiguration("abra");
-  const lspPath = config.get<string>("lspPath") || "abra-lsp";
-  const rootFile = config.get<string>("rootFile") || "";
-  const standardModulesDir = config.get<string>("standardModulesDir") || "";
-
-  const serverOptions: ServerOptions = {
-    command: lspPath,
-    transport: TransportKind.stdio,
-  };
-
   const initializationOptions: Record<string, string> = {};
-  if (rootFile) {
-    initializationOptions.rootFile = rootFile;
+  for (const key of ["rootFile", "standardModulesDir"]) {
+    const value = config.get<string>(key);
+    if (value) initializationOptions[key] = value;
   }
-  if (standardModulesDir) {
-    initializationOptions.standardModulesDir = standardModulesDir;
-  }
-
-  const clientOptions: LanguageClientOptions = {
-    documentSelector: [{ scheme: "file", language: "abra" }],
-    initializationOptions,
-  };
 
   return new LanguageClient(
     "abra-lsp",
     "Abra Language Server",
-    serverOptions,
-    clientOptions
+    { command: config.get<string>("lspPath") || "abra-lsp", transport: TransportKind.stdio },
+    { documentSelector: [{ scheme: "file", language: "abra" }], initializationOptions }
   );
 }
 
