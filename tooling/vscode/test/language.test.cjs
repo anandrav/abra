@@ -5,11 +5,11 @@ const test = require("node:test");
 const oniguruma = require("vscode-oniguruma");
 const { Registry, parseRawGrammar } = require("vscode-textmate");
 
-const vscodeGrammar = path.join(__dirname, "../syntaxes/abra.tmLanguage.json");
-const intellijGrammar = path.join(__dirname, "../../intellij/src/main/resources/textmate/abra.tmbundle/Syntaxes/abra.tmLanguage.json");
+const vscodeGrammar = path.join(__dirname, "../out/abra.tmLanguage.json");
+const sharedGrammar = path.join(__dirname, "../../abra.tmLanguage.json");
 const wasm = oniguruma.loadWASM(fs.readFileSync(require.resolve("vscode-oniguruma/release/onig.wasm")));
 
-for (const grammarPath of [vscodeGrammar, intellijGrammar]) {
+for (const grammarPath of [sharedGrammar, vscodeGrammar]) {
   test(`strings and task highlighting: ${path.relative(__dirname, grammarPath)}`, async () => {
     const registry = new Registry({
       onigLib: wasm.then(() => ({

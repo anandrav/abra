@@ -15,11 +15,8 @@ class AbraLspServerDescriptor(project: Project) :
     override fun createCommandLine(): GeneralCommandLine {
         val cargoPath = File(System.getProperty("user.home"), ".cargo/bin/abra-lsp")
         val binary = if (cargoPath.exists()) cargoPath.absolutePath else "abra-lsp"
-        val cmd = GeneralCommandLine(binary)
-        val basePath = project.basePath
-        if (basePath != null) {
-            cmd.withWorkDirectory(basePath)
+        return GeneralCommandLine(binary).apply {
+            project.basePath?.let { withWorkDirectory(it) }
         }
-        return cmd
     }
 }

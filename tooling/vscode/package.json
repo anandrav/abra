@@ -32,7 +32,7 @@
       {
         "language": "abra",
         "scopeName": "source.abra",
-        "path": "./syntaxes/abra.tmLanguage.json"
+        "path": "./out/abra.tmLanguage.json"
       }
     ],
     "snippets": [
@@ -86,7 +86,7 @@
     "vscode-textmate": "^9.4.1"
   },
   "scripts": {
-    "compile": "tsc -p ./",
+    "compile": "node scripts/copy-grammar.cjs && tsc -p ./",
     "package": "vsce package",
     "test": "npm run compile && node --test test/*.test.cjs",
     "vscode:prepublish": "npm run compile"

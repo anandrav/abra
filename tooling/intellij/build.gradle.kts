@@ -26,6 +26,7 @@ dependencies {
 }
 
 intellijPlatform {
+    buildSearchableOptions = false
     pluginConfiguration {
         name = providers.gradleProperty("pluginName")
         version = providers.gradleProperty("pluginVersion")
@@ -39,11 +40,14 @@ tasks {
     wrapper {
         gradleVersion = providers.gradleProperty("gradleVersion").get()
     }
-    buildSearchableOptions {
-        enabled = false
+    processResources {
+        from("../abra.tmLanguage.json") {
+            into("textmate/abra.tmbundle/Syntaxes")
+        }
     }
     prepareSandbox {
-        from("src/main/resources/textmate") {
+        dependsOn("processResources")
+        from(layout.buildDirectory.dir("resources/main/textmate")) {
             into("${intellijPlatform.projectName.get()}/textmate")
         }
     }

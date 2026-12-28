@@ -98,16 +98,6 @@ install_abra_vscode_extension() {
     return 1
   fi
 
-  if ! command -v vsce &> /dev/null; then
-    printf "  - Installing 'vsce' tool... "
-    npm install -g @vscode/vsce --quiet || {
-      printf "Failed!\n"
-      echo "Failed to install 'vsce'. Please check your npm setup." >&2
-      return 1
-    }
-    printf "Done\n"
-  fi
-
   pushd tooling/vscode > /dev/null
   printf "  - Installing npm dependencies... "
   if npm install --quiet > /dev/null 2>&1; then
@@ -119,18 +109,8 @@ install_abra_vscode_extension() {
     return 1
   fi
 
-  printf "  - Compiling extension... "
-  if npm run compile > /dev/null 2>&1; then
-    printf "Done\n"
-  else
-    printf "Failed!\n"
-    echo "Failed to compile the VS Code extension." >&2
-    popd > /dev/null
-    return 1
-  fi
-
   printf "  - Packaging VS Code extension... "
-  if vsce package --allow-missing-repository > /dev/null 2>&1; then
+  if npm run package -- --allow-missing-repository > /dev/null 2>&1; then
     printf "Done\n"
   else
     printf "Failed!\n"
