@@ -35,6 +35,7 @@ mod translate_ast_to_mir;
 mod translate_helpers;
 mod variable_analysis;
 pub mod vm;
+mod foreign_bindings_native;
 
 use crate::lsp_helper::{declaration_location, extract_primary_from_diagnostic};
 use crate::statics::StaticsContext;
