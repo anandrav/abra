@@ -1,7 +1,9 @@
 {
   "name": "Abra",
   "scopeName": "source.abra",
-  "fileTypes": ["abra"],
+  "fileTypes": [
+    "abra"
+  ],
   "patterns": [
     {
       "include": "#shebang"
@@ -17,6 +19,9 @@
     },
     {
       "include": "#keywords"
+    },
+    {
+      "include": "#function-definitions"
     },
     {
       "include": "#storage"
@@ -37,10 +42,10 @@
       "include": "#variables"
     },
     {
-      "include": "#punctuation"
+      "include": "#operators"
     },
     {
-      "include": "#operators"
+      "include": "#punctuation"
     }
   ],
   "repository": {
@@ -229,18 +234,6 @@
     "functions": {
       "patterns": [
         {
-          "comment": "Function definition",
-          "match": "\\b(fn)\\s+([a-z][a-zA-Z0-9_]*)",
-          "captures": {
-            "1": {
-              "name": "storage.type.function.abra"
-            },
-            "2": {
-              "name": "entity.name.function.abra"
-            }
-          }
-        },
-        {
           "comment": "Function call",
           "match": "\\b([a-z][a-zA-Z0-9_]*)\\s*(?=\\()",
           "captures": {
@@ -328,10 +321,22 @@
         {
           "name": "punctuation.brackets.square.abra",
           "match": "[\\[\\]]"
-        },
+        }
+      ]
+    },
+    "function-definitions": {
+      "patterns": [
         {
-          "name": "punctuation.brackets.angle.abra",
-          "match": "(?<!=)[<>]"
+          "comment": "Function definition",
+          "match": "\\b(fn)\\s+([a-z][a-zA-Z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.function.abra"
+            },
+            "2": {
+              "name": "entity.name.function.abra"
+            }
+          }
         }
       ]
     }

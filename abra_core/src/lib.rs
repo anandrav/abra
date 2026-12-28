@@ -525,16 +525,28 @@ impl LspAnalysisResult {
                 let diagnostic = error.make_diagnostic();
                 let (primary_file, primary_range, message) =
                     extract_primary_from_diagnostic(&diagnostic);
+                let byte_range = |file_id, range: Range<usize>| {
+                    self.file_db
+                        .get(file_id)
+                        .map(|file| char_range_to_byte_range(&file.source, range.clone()))
+                        .unwrap_or(range)
+                };
                 let secondary_labels = diagnostic
                     .labels
                     .iter()
                     .skip(1)
-                    .map(|label| (label.file_id, label.range.clone(), label.message.clone()))
+                    .map(|label| {
+                        (
+                            label.file_id,
+                            byte_range(label.file_id, label.range.clone()),
+                            label.message.clone(),
+                        )
+                    })
                     .collect();
                 AnalysisError {
                     message,
                     file_id: primary_file,
-                    range: primary_range,
+                    range: byte_range(primary_file, primary_range),
                     secondary_labels,
                 }
             })
@@ -552,16 +564,23 @@ impl LspAnalysisResult {
 
     /// Get the definition location for the identifier at the given byte offset.
     pub fn definition_at(&self, file_id: FileId, offset: usize) -> Option<DefinitionInfo> {
+        let source = &self.file_db.get(file_id).ok()?.source;
+        let offset = source.get(..offset)?.chars().count();
         let file_ast = self.file_asts.iter().find(|f| f.loc.file_id == file_id)?;
 
         let node = lsp_helper::find_identifier_at_offset(file_ast, offset)?;
         let node_id = node.id();
         let decl = self.ctx.resolution_map.get(&node_id)?;
-        declaration_location(decl)
+        let mut definition = declaration_location(decl)?;
+        let source = &self.file_db.get(definition.file_id).ok()?.source;
+        definition.range = char_range_to_byte_range(source, definition.range);
+        Some(definition)
     }
 
     /// Get the type of the expression at the given byte offset, as a display string.
     pub fn type_at(&self, file_id: FileId, offset: usize) -> Option<String> {
+        let source = &self.file_db.get(file_id).ok()?.source;
+        let offset = source.get(..offset)?.chars().count();
         let file_ast = self.file_asts.iter().find(|f| f.loc.file_id == file_id)?;
 
         let node = lsp_helper::find_innermost_node_at_offset(file_ast, offset)?;
@@ -619,4 +638,16 @@ impl LspAnalysisResult {
         }
         vec![]
     }
+}
+
+// The parser indexes Unicode scalar values. The public analysis API exposes
+// UTF-8 byte offsets, including ranges passed to editor integrations.
+fn char_range_to_byte_range(source: &str, range: Range<usize>) -> Range<usize> {
+    let byte_offset = |offset| {
+        source
+            .char_indices()
+            .nth(offset)
+            .map_or(source.len(), |(byte, _)| byte)
+    };
+    byte_offset(range.start)..byte_offset(range.end)
 }

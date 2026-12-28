@@ -10,6 +10,33 @@ fn analyze(src: &str) -> abra_core::LspAnalysisResult {
     check_lsp("main.abra", MockFileProvider::single_file(src))
 }
 
+#[test]
+fn analysis_api_uses_byte_offsets_after_unicode() {
+    let src = "let header = \"é😀\"\nlet value = 42\nlet s = \"😀😀😀😀\"; value\n";
+    let analysis = analyze(src);
+    let offset = src.rfind("value").unwrap();
+    assert_eq!(analysis.type_at(0, offset), Some("int".to_owned()));
+    let definition = analysis.definition_at(0, offset).unwrap();
+    assert_eq!(&src[definition.range.clone()], "value");
+    assert_eq!(definition.range.start, src.find("value").unwrap());
+    // An offset in the middle of a UTF-8 code point must not be used as an AST offset.
+    assert!(analysis.type_at(0, src.find('😀').unwrap() + 1).is_none());
+}
+
+#[test]
+fn analysis_errors_return_byte_ranges_after_unicode() {
+    let src = "let header = \"é😀\"\nlet s = \"😀😀😀😀\"; missing\n";
+    let analysis = analyze(src);
+    let errors = analysis.errors();
+    let start = src.find("missing").unwrap();
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.range == (start..start + "missing".len())),
+        "{errors:?}"
+    );
+}
+
 fn offset_of(src: &str, needle: &str) -> usize {
     src.find(needle)
         .unwrap_or_else(|| panic!("needle not found: {needle:?}"))

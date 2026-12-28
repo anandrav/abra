@@ -10,14 +10,17 @@ use std::str::FromStr;
 
 use abra_core::{CompletionCandidateKind, FileData, FileProvider, LspAnalysisResult};
 use lsp_server::{Connection, Message, Notification, Request, Response};
-use lsp_types::notification::{DidChangeTextDocument, DidOpenTextDocument, Notification as _};
+use lsp_types::notification::{
+    DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, Notification as _,
+};
 use lsp_types::request::{Completion, GotoDefinition, HoverRequest, Request as _};
 use lsp_types::{
     CompletionItem, CompletionItemKind, CompletionOptions, CompletionResponse, Diagnostic,
-    DiagnosticSeverity, DidChangeTextDocumentParams, DidOpenTextDocumentParams,
-    GotoDefinitionResponse, Hover, HoverContents, HoverProviderCapability, InitializeParams,
-    Location, MarkupContent, MarkupKind, OneOf, Position, Range, ServerCapabilities,
-    TextDocumentSyncCapability, TextDocumentSyncKind, Uri,
+    DiagnosticSeverity, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
+    DidOpenTextDocumentParams, GotoDefinitionResponse, Hover, HoverContents,
+    HoverProviderCapability, InitializeParams, Location, MarkupContent, MarkupKind, OneOf,
+    Position, PositionEncodingKind, Range, ServerCapabilities, TextDocumentSyncCapability,
+    TextDocumentSyncKind, TextDocumentSyncOptions, Uri,
 };
 
 fn main() -> Result<(), Box<dyn Error + Sync + Send>> {
@@ -25,7 +28,14 @@ fn main() -> Result<(), Box<dyn Error + Sync + Send>> {
 
     let (connection, io_threads) = Connection::stdio();
     let server_capabilities = serde_json::to_value(ServerCapabilities {
-        text_document_sync: Some(TextDocumentSyncCapability::Kind(TextDocumentSyncKind::FULL)),
+        position_encoding: Some(PositionEncodingKind::UTF16),
+        text_document_sync: Some(TextDocumentSyncCapability::Options(
+            TextDocumentSyncOptions {
+                open_close: Some(true),
+                change: Some(TextDocumentSyncKind::FULL),
+                ..Default::default()
+            },
+        )),
         hover_provider: Some(HoverProviderCapability::Simple(true)),
         definition_provider: Some(OneOf::Left(true)),
         completion_provider: Some(CompletionOptions {
@@ -221,6 +231,28 @@ fn handle_notification(
                 Rc::make_mut(&mut state.documents).insert(uri_str.clone(), change.text);
             }
             state.active_file_uri = Some(uri_str);
+            state.recheck(connection)?;
+        }
+        DidCloseTextDocument::METHOD => {
+            let params: DidCloseTextDocumentParams = serde_json::from_value(not.params)?;
+            let uri = params.text_document.uri;
+            Rc::make_mut(&mut state.documents).remove(uri.as_str());
+            if state.active_file_uri.as_deref() == Some(uri.as_str()) {
+                state.active_file_uri = state.documents.keys().next().cloned();
+            }
+            // Discard any analysis based on the closed buffer, then recheck from
+            // disk so importing documents immediately see saved contents.
+            state.analysis = None;
+            connection
+                .sender
+                .send(Message::Notification(Notification::new(
+                    lsp_types::notification::PublishDiagnostics::METHOD.to_owned(),
+                    lsp_types::PublishDiagnosticsParams {
+                        uri,
+                        diagnostics: vec![],
+                        version: None,
+                    },
+                )))?;
             state.recheck(connection)?;
         }
         _ => {}
@@ -421,17 +453,38 @@ impl FileProvider for LspFileProvider {
 // --- Conversion helpers ---
 
 fn byte_offset_to_position(file_data: &FileData, offset: usize) -> Position {
+    let mut offset = offset.min(file_data.source.len());
+    while !file_data.source.is_char_boundary(offset) {
+        offset -= 1;
+    }
     let line = file_data.line_index(offset).unwrap_or(0);
     let line_start = file_data.line_start(line).unwrap_or(0);
     Position {
         line: line as u32,
-        character: offset.saturating_sub(line_start) as u32,
+        character: file_data.source[line_start..offset].encode_utf16().count() as u32,
     }
 }
 
 fn position_to_byte_offset(file_data: &FileData, position: Position) -> Option<usize> {
+    let line = file_data
+        .source
+        .split('\n')
+        .nth(position.line as usize)?
+        .trim_end_matches('\r');
     let line_start = file_data.line_start(position.line as usize).ok()?;
-    Some(line_start + position.character as usize)
+    let target = position.character as usize;
+    let mut character = 0;
+    for (byte, ch) in line.char_indices() {
+        if character == target {
+            return Some(line_start + byte);
+        }
+        character += ch.len_utf16();
+        if character > target {
+            return None; // A position inside a surrogate pair has no UTF-8 boundary.
+        }
+    }
+    // LSP positions beyond a line's length refer to its end.
+    Some(line_start + line.len())
 }
 
 /// Convert a file:// URI to a filesystem path.

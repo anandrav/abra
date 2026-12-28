@@ -187,3 +187,185 @@ fn switching_documents_preserves_the_configured_root() {
         .file_id_for_path(&other)
         .is_none());
 }
+
+fn close(connection: &Connection, state: &mut ServerState, path: &Path) {
+    handle_notification(
+        connection,
+        state,
+        Notification::new(
+            DidCloseTextDocument::METHOD.to_owned(),
+            json!({"textDocument": {"uri": path_to_uri(path).unwrap()}}),
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn closing_a_document_restores_saved_contents_for_importers() {
+    for (close_active, fixed_root) in [(false, false), (true, false), (true, true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let mut state = state(&root);
+        let (server, client) = Connection::memory();
+        let a = root.join("a.abra");
+        let b = root.join("b.abra");
+        let importer = "use a\nlet x = value()\nx\n";
+        std::fs::write(&a, "fn value() -> int = 1\n").unwrap();
+        std::fs::write(&b, importer).unwrap();
+        if fixed_root {
+            state.root_file_override = Some("b.abra".to_owned());
+        }
+        open(
+            &server,
+            &mut state,
+            &a,
+            "fn value() -> string = \"unsaved\"\n",
+        );
+        open(&server, &mut state, &b, importer);
+        assert_eq!(
+            request(&server, &client, &mut state, HoverRequest::METHOD, &b, 2, 0)["contents"]
+                ["value"],
+            "```abra\nstring\n```"
+        );
+        if close_active {
+            open(
+                &server,
+                &mut state,
+                &a,
+                "fn value() -> string = \"unsaved\"\n",
+            );
+        }
+        close(&server, &mut state, &a);
+        assert!(!state
+            .documents
+            .contains_key(path_to_uri(&a).unwrap().as_str()));
+        // Rechecking on close also replaces analysis which already contained B.
+        assert_eq!(
+            request(&server, &client, &mut state, HoverRequest::METHOD, &b, 2, 0)["contents"]
+                ["value"],
+            "```abra\nint\n```"
+        );
+    }
+}
+
+#[test]
+fn closing_the_last_document_clears_analysis_and_diagnostics() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let mut state = state(&root);
+    let (server, client) = Connection::memory();
+    let path = root.join("unsaved.abra");
+    open(&server, &mut state, &path, "unknown_name\n");
+    client.receiver.try_iter().for_each(drop);
+    close(&server, &mut state, &path);
+    assert!(state.documents.is_empty());
+    assert!(state.active_file_uri.is_none());
+    assert!(state.analysis.is_none());
+    let message = client.receiver.try_recv().unwrap();
+    let Message::Notification(notification) = message else { panic!("expected diagnostics") };
+    assert_eq!(
+        notification.params["uri"],
+        json!(path_to_uri(&path).unwrap())
+    );
+    assert_eq!(notification.params["diagnostics"], json!([]));
+}
+
+#[test]
+fn language_features_use_utf16_positions_after_unicode() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let mut state = state(&root);
+    let (server, client) = Connection::memory();
+    let path = root.join("unicode.abra");
+    open(&server, &mut state, &path,
+        "let header = \"é😀\"\ntype Point = { x: int }\nlet p = Point(1)\nlet s = \"😀😀😀😀\"; p.x\n");
+    let result = request(
+        &server,
+        &client,
+        &mut state,
+        HoverRequest::METHOD,
+        &path,
+        3,
+        22,
+    );
+    assert_eq!(result["contents"]["value"], "```abra\nint\n```");
+    let result = request(
+        &server,
+        &client,
+        &mut state,
+        GotoDefinition::METHOD,
+        &path,
+        3,
+        22,
+    );
+    assert_eq!(
+        result["range"],
+        json!({"start": {"line": 1, "character": 15}, "end": {"line": 1, "character": 16}})
+    );
+    let result = request(
+        &server,
+        &client,
+        &mut state,
+        Completion::METHOD,
+        &path,
+        3,
+        22,
+    );
+    assert!(result
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["label"] == "x"));
+}
+
+#[test]
+fn diagnostics_use_utf16_positions_after_unicode() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let mut state = state(&root);
+    let (server, client) = Connection::memory();
+    let path = root.join("unicode.abra");
+    open(
+        &server,
+        &mut state,
+        &path,
+        "let header = \"é😀\"\nlet s = \"😀😀😀😀\"; missing\n",
+    );
+    let diagnostics = client
+        .receiver
+        .try_iter()
+        .find_map(|message| match message {
+            Message::Notification(notification)
+                if notification.params["uri"] == json!(path_to_uri(&path).unwrap()) =>
+            {
+                Some(notification.params["diagnostics"].clone())
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert!(diagnostics.as_array().unwrap().iter().any(|diagnostic|
+        diagnostic["range"] == json!({"start": {"line": 1, "character": 20}, "end": {"line": 1, "character": 27}})
+    ), "unexpected diagnostics: {diagnostics}");
+}
+
+#[test]
+fn position_conversion_handles_utf16_crlf_and_line_boundaries() {
+    let file = FileData::new_simple(PathBuf::from("unicode.abra"), "aé😀z\r\n😀é\n".to_owned());
+    assert_eq!(position_to_byte_offset(&file, Position::new(0, 4)), Some(7));
+    assert_eq!(byte_offset_to_position(&file, 7), Position::new(0, 4));
+    assert_eq!(position_to_byte_offset(&file, Position::new(0, 3)), None);
+    assert_eq!(
+        position_to_byte_offset(&file, Position::new(0, 99)),
+        Some(8)
+    );
+    assert_eq!(
+        position_to_byte_offset(&file, Position::new(1, 2)),
+        Some(14)
+    );
+    assert_eq!(byte_offset_to_position(&file, 14), Position::new(1, 2));
+    assert_eq!(
+        position_to_byte_offset(&file, Position::new(2, 0)),
+        Some(17)
+    );
+    assert_eq!(position_to_byte_offset(&file, Position::new(3, 0)), None);
+}

@@ -1,4 +1,4 @@
-// --- LSP utilities: find AST nodes at a given byte offset ---
+// --- LSP utilities: find AST nodes at a Unicode scalar offset ---
 
 use crate::ast::{
     ArgMaybeAnnotated, AstNode, Expr, ExprKind, FileAst, FuncDef, Item, ItemKind, Pat, PatKind,
@@ -243,7 +243,7 @@ pub(crate) fn declaration_location(decl: &statics::Declaration) -> Option<Defini
     })
 }
 
-/// Find the innermost AST node at the given byte offset within a file.
+/// Find the innermost AST node at the given Unicode scalar offset within a file.
 pub(crate) fn find_innermost_node_at_offset(file_ast: &FileAst, offset: usize) -> Option<AstNode> {
     for item in &file_ast.items {
         if !item.loc.contains_offset(offset) {
@@ -257,7 +257,7 @@ pub(crate) fn find_innermost_node_at_offset(file_ast: &FileAst, offset: usize) -
     None
 }
 
-/// Find the identifier at the given byte offset (for go-to-definition).
+/// Find the identifier at the given Unicode scalar offset (for go-to-definition).
 pub(crate) fn find_identifier_at_offset(file_ast: &FileAst, offset: usize) -> Option<AstNode> {
     for item in &file_ast.items {
         if !item.loc.contains_offset(offset) {

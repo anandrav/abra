@@ -1,0 +1,134 @@
+# IntelliJ installation and platform discovery; sourcing only defines functions.
+
+abra_native_path() {
+  if [[ -n "$1" ]] && command -v cygpath > /dev/null 2>&1; then
+    cygpath -u "$1"
+  else
+    printf '%s\n' "$1"
+  fi
+}
+
+abra_is_supported_jdk() {
+  [[ -n "$1" ]] || return 1
+  local java_bin="$1/bin/java" properties major
+  [[ -x "$java_bin" ]] || java_bin="$1/bin/java.exe"
+  [[ -x "$java_bin" ]] || return 1
+  [[ -x "$1/bin/javac" || -x "$1/bin/javac.exe" ]] || return 1
+  properties=$("$java_bin" -XshowSettings:properties -version 2>&1) || return 1
+  major=$(printf '%s\n' "$properties" | sed -n 's/^[[:space:]]*java.specification.version = \([0-9][0-9]*\).*$/\1/p' | head -1)
+  [[ "$major" =~ ^[0-9]+$ ]] && (( major >= 21 ))
+}
+
+abra_find_java_home() {
+  local candidate java_bin properties
+  for candidate in "${JAVA_HOME:-}" "${JDK_HOME:-}"; do
+    candidate=$(abra_native_path "$candidate")
+    if abra_is_supported_jdk "$candidate"; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+
+  java_bin=$(command -v java || true)
+  if [[ -n "$java_bin" ]]; then
+    properties=$("$java_bin" -XshowSettings:properties -version 2>&1) || properties=""
+    properties=${properties//$'\r'/}
+    candidate=$(printf '%s\n' "$properties" | sed -n 's/^[[:space:]]*java.home = //p' | head -1)
+    candidate=$(abra_native_path "$candidate")
+    if abra_is_supported_jdk "$candidate"; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  fi
+
+  if [[ "$(uname -s)" == Darwin ]]; then
+    candidate=$(/usr/libexec/java_home -v 21 2>/dev/null) || candidate=""
+    for candidate in "$candidate" \
+      /opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home \
+      /usr/local/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home; do
+      if abra_is_supported_jdk "$candidate"; then
+        printf '%s\n' "$candidate"
+        return 0
+      fi
+    done
+  fi
+  echo 'JDK 21 or newer not found. Set JAVA_HOME to a JDK installation or put its java on PATH.' >&2
+  return 1
+}
+
+abra_jetbrains_plugin_dirs() {
+  local user_home="${1:-$HOME}" config_root data_root base dir
+  case "$(uname -s)" in
+    Darwin)
+      config_root="$user_home/Library/Application Support/JetBrains"
+      data_root="$config_root"
+      ;;
+    MINGW*|MSYS*|CYGWIN*)
+      config_root="$(abra_native_path "${APPDATA:-$user_home/AppData/Roaming}")/JetBrains"
+      data_root="$config_root"
+      ;;
+    *)
+      config_root="${XDG_CONFIG_HOME:-$user_home/.config}/JetBrains"
+      data_root="${XDG_DATA_HOME:-$user_home/.local/share}/JetBrains"
+      ;;
+  esac
+  for base in "$config_root" "$data_root"; do
+    for dir in "$base"/RustRover* "$base"/IntelliJ* "$base"/CLion*; do
+      if [[ -d "$dir" ]]; then
+        printf '%s/%s/plugins\n' "$data_root" "${dir##*/}"
+      fi
+    done
+  done | sort -u
+}
+
+install_abra_intellij_plugin() {
+  printf "Installing Abra IntelliJ plugin...\n"
+  local java_home zip_file plugins_dir installed=false
+  java_home=$(abra_find_java_home) || return 1
+
+  pushd tooling/intellij > /dev/null
+
+  printf "  - Building plugin... "
+  if JAVA_HOME="$java_home" ./gradlew buildPlugin --quiet > /dev/null 2>&1; then
+    printf "Done\n"
+  else
+    printf "Failed!\n"
+    echo "Failed to build the IntelliJ plugin." >&2
+    popd > /dev/null
+    return 1
+  fi
+
+  zip_file=$(ls -t build/distributions/*.zip 2>/dev/null | head -1)
+  if [ -z "$zip_file" ]; then
+    printf "Failed!\n"
+    echo "No plugin zip found after build." >&2
+    popd > /dev/null
+    return 1
+  fi
+  zip_file="$PWD/$zip_file"
+
+  popd > /dev/null
+
+  if command -v unzip > /dev/null 2>&1; then
+    while IFS= read -r plugins_dir; do
+      mkdir -p "$plugins_dir"
+      rm -rf "$plugins_dir/abra-intellij-plugin"
+      printf "  - Installing to %s... " "$(basename "$(dirname "$plugins_dir")")"
+      if unzip -qo "$zip_file" -d "$plugins_dir" > /dev/null 2>&1; then
+        printf "Done\n"
+        installed=true
+      else
+        printf "Failed!\n"
+      fi
+    done < <(abra_jetbrains_plugin_dirs)
+  else
+    echo "  - 'unzip' not found; skipping automatic plugin installation."
+  fi
+
+  if [ "$installed" = false ]; then
+    printf "  - Plugin built at: %s\n" "$zip_file"
+    echo "  - To install manually: Settings > Plugins > gear icon > Install Plugin from Disk..."
+  else
+    echo "  - Restart your IDE to load the updated plugin."
+  fi
+}
