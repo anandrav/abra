@@ -48,12 +48,6 @@ pub fn pass_result_struct(r: Result<MyStruct, MyEnum>) -> Result<MyStruct, MyEnu
     r
 }
 
-pub fn pass_array_and_option(
-    programs: Vec<String>,
-    stdin: Option<String>,
-) -> String {
-    format!(
-        "programs={:?} stdin={:?}",
-        programs, stdin
-    )
+pub fn pass_array_and_option(programs: Vec<String>, stdin: Option<String>) -> String {
+    format!("programs={:?} stdin={:?}", programs, stdin)
 }

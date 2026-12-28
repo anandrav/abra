@@ -20,7 +20,9 @@ pub fn hex_encode(bytes: Vec<AbraInt>) -> String {
 }
 
 pub fn hex_decode(s: String) -> Result<Vec<AbraInt>, String> {
-    hex::decode(s).map(|b| from_bytes(&b)).map_err(|e| e.to_string())
+    hex::decode(s)
+        .map(|b| from_bytes(&b))
+        .map_err(|e| e.to_string())
 }
 
 pub fn base64_encode(bytes: Vec<AbraInt>, url_safe: bool, pad: bool) -> String {

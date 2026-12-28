@@ -58,7 +58,11 @@ pub fn bell() {
 }
 
 pub fn poll_event(milliseconds: AbraInt) -> bool {
-    let ms = if milliseconds < 0 { 0 } else { milliseconds as u64 };
+    let ms = if milliseconds < 0 {
+        0
+    } else {
+        milliseconds as u64
+    };
     poll(Duration::from_millis(ms)).unwrap_or(false)
 }
 

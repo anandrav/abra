@@ -2,8 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-use abra_core::vm::AbraInt;
 use crate::ffi::core::fs::FsError;
+use abra_core::vm::AbraInt;
 use glob as glob_crate;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -131,19 +131,27 @@ pub fn join_path(base: String, child: String) -> String {
 }
 
 pub fn parent(path: String) -> Option<String> {
-    Path::new(&path).parent().map(|p| p.to_string_lossy().to_string())
+    Path::new(&path)
+        .parent()
+        .map(|p| p.to_string_lossy().to_string())
 }
 
 pub fn filename(path: String) -> Option<String> {
-    Path::new(&path).file_name().map(|s| s.to_string_lossy().to_string())
+    Path::new(&path)
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
 }
 
 pub fn extension(path: String) -> Option<String> {
-    Path::new(&path).extension().map(|s| s.to_string_lossy().to_string())
+    Path::new(&path)
+        .extension()
+        .map(|s| s.to_string_lossy().to_string())
 }
 
 pub fn stem(path: String) -> Option<String> {
-    Path::new(&path).file_stem().map(|s| s.to_string_lossy().to_string())
+    Path::new(&path)
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
 }
 
 pub fn absolute(path: String) -> Result<String, FsError> {
@@ -223,8 +231,7 @@ pub fn temp_file() -> Result<String, FsError> {
 // ── Batch file discovery ──
 
 pub fn glob(pattern: String) -> Result<Vec<String>, FsError> {
-    let paths =
-        glob_crate::glob(&pattern).map_err(|e| FsError::Other(e.msg.to_string()))?;
+    let paths = glob_crate::glob(&pattern).map_err(|e| FsError::Other(e.msg.to_string()))?;
     let mut result = Vec::new();
     for entry in paths {
         let path = entry.map_err(|e| io_err(e.into()))?;

@@ -78,9 +78,5 @@ pub fn named_captures(s: String, pattern: String) -> Option<Vec<(String, String)
                 .map(|m| (name.to_string(), m.as_str().to_string()))
         })
         .collect();
-    if pairs.is_empty() {
-        None
-    } else {
-        Some(pairs)
-    }
+    if pairs.is_empty() { None } else { Some(pairs) }
 }

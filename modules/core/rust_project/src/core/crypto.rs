@@ -15,8 +15,8 @@ pub fn sha256(data: Vec<AbraInt>) -> Vec<AbraInt> {
 
 pub fn hmac_sha256(key: Vec<AbraInt>, msg: Vec<AbraInt>) -> Vec<AbraInt> {
     type HmacSha256 = Hmac<Sha256>;
-    let mut mac = HmacSha256::new_from_slice(&to_bytes(key))
-        .expect("HMAC accepts keys of any length");
+    let mut mac =
+        HmacSha256::new_from_slice(&to_bytes(key)).expect("HMAC accepts keys of any length");
     mac.update(&to_bytes(msg));
     from_bytes(&mac.finalize().into_bytes())
 }
