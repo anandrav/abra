@@ -13,6 +13,8 @@ use std::fs;
 use std::ops::{ControlFlow, Range};
 use std::path::PathBuf;
 use std::process::Command;
+#[cfg(feature = "ffi")]
+use target_lexicon::OperatingSystem;
 use target_lexicon::{Endianness, PointerWidth, Triple};
 use utils::hash::HashMap;
 use utils::tempfile::TempFile;
@@ -521,6 +523,17 @@ pub(crate) fn lower(
         let mut argument = OsString::from("linker=");
         argument.push(linker);
         rustc.arg("-C").arg(argument);
+    }
+    #[cfg(feature = "ffi")]
+    for lib in &ctx.mir_context.ffi_libs {
+        let path = fs::canonicalize(&lib.lib_name)?;
+        rustc.arg("-C").arg(format!("link-arg={}", path.display()));
+        if target.operating_system != OperatingSystem::Windows {
+            rustc.arg("-C").arg(format!(
+                "link-arg=-Wl,-rpath,{}",
+                path.parent().unwrap().display()
+            ));
+        }
     }
     let output = rustc.output().map_err(|error| {
         std::io::Error::new(error.kind(), format!("Could not run rustc: {error}"))
@@ -1211,6 +1224,46 @@ impl LoweringContext {
                     CallTarget::Direct(callee),
                     &declaration.return_types,
                     declaration.returns_never,
+                    values,
+                    func,
+                );
+            }
+            #[cfg(feature = "ffi")]
+            ExprKind::ForeignCall {
+                lib_id,
+                symbol_id,
+                args,
+                signature,
+            } => {
+                let Monotype::Function(arg_tys, ret_ty) = signature else { unreachable!() };
+                let mut values = Vec::new();
+                for arg in args {
+                    values.extend(self.lower_expr(arg, func)?.iter().copied());
+                }
+                let mut signature = self.make_func_signature(arg_tys, ret_ty, false);
+                for (ty, param) in arg_tys
+                    .iter()
+                    .filter(|ty| **ty != Monotype::Void)
+                    .zip(&mut signature.params)
+                {
+                    if *ty == Monotype::Bool {
+                        *param = param.uext();
+                    }
+                }
+                if **ret_ty == Monotype::Bool {
+                    signature.returns[0] = signature.returns[0].uext();
+                }
+                let symbol = &self.mir_context.ffi_libs[*lib_id as usize].function_names
+                    [*symbol_id as usize];
+                let imported = self
+                    .module
+                    .declare_function(symbol, Linkage::Import, &signature)
+                    .unwrap();
+                let callee = func.function_ref(imported, &mut self.module);
+                return self.emit_call(
+                    CallTarget::Direct(callee),
+                    &self.lower_types(ret_ty),
+                    false,
                     values,
                     func,
                 );

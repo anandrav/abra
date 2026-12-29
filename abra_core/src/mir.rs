@@ -5,6 +5,8 @@ use crate::ast::{AstNode, Location, NodeId};
 use crate::intrinsic::IntrinsicOperation;
 use crate::parse::PrefixOp;
 use crate::statics::typecheck::Monotype;
+#[cfg(feature = "ffi")]
+use crate::translate_ast_to_bytecode::FfiLib;
 use crate::vm::AbraInt;
 use utils::hash::HashMap;
 
@@ -17,6 +19,8 @@ pub(crate) struct Program {
 #[derive(Default)]
 pub(crate) struct MirContext {
     pub(crate) resolution_map: HashMap<NodeId, AstNode>,
+    #[cfg(feature = "ffi")]
+    pub(crate) ffi_libs: Vec<FfiLib>,
 }
 
 impl MirContext {
@@ -63,6 +67,13 @@ pub(crate) enum ExprKind {
     Match(Box<Expr>, Vec<MatchArm>),
     Unop(PrefixOp, Box<Expr>),
     FuncCall(u32 /*function id */, Vec<Expr>),
+    #[cfg(feature = "ffi")]
+    ForeignCall {
+        lib_id: u32,
+        symbol_id: u32,
+        args: Vec<Expr>,
+        signature: Monotype,
+    },
     Closure {
         func_id: u32,
         captures: Vec<AstNode>,

@@ -155,7 +155,8 @@ fn add_items_from_ast(ast: Rc<FileAst>, output: &mut String) -> usize {
                         swrite!(output, ", ");
                     }
                 }
-                swrite!(output, ") {{",);
+                let out_ty = &f.ret_type;
+                swrite!(output, ") -> {} {{", name_of_ty(out_ty));
                 output.push_str("unsafe {");
 
                 // get args in reverse order
@@ -174,7 +175,6 @@ fn add_items_from_ast(ast: Rc<FileAst>, output: &mut String) -> usize {
                     }
                 }
                 // call the user's implementation
-                let out_ty = &f.ret_type;
                 let _out_ty_name = name_of_ty(out_ty);
                 // if matches!(&*out_ty.kind, TypeKind::Void) {
                 //     swrite!(output, "{}::{}(", package_name, f.name.v);
@@ -190,7 +190,7 @@ fn add_items_from_ast(ast: Rc<FileAst>, output: &mut String) -> usize {
                         swrite!(output, "{},", arg.name.v);
                     }
                 }
-                output.push_str(");");
+                output.push(')');
                 // push return value
                 if *out_ty.kind != TypeKind::Void {
                     // output.push_str("ret.to_vm_unsafe(_vm);");

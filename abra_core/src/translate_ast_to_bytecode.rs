@@ -311,8 +311,7 @@ impl Translator {
             lineno_table: st.lineno_table,
             function_name_table: st.function_name_table,
             #[cfg(feature = "ffi")]
-            ffi_libs: self.statics
-                .collect_ffi_libs(),
+            ffi_libs: self.statics.collect_ffi_libs(),
         }
     }
 

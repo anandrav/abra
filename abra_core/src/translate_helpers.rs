@@ -1,24 +1,20 @@
 use crate::environment::Environment;
-use crate::statics::{PolytypeDeclaration, StaticsContext};
 use crate::statics::Type;
+use crate::statics::{PolytypeDeclaration, StaticsContext};
+#[cfg(feature = "ffi")]
 use crate::translate_ast_to_bytecode::FfiLib;
 
 pub(crate) type MonomorphEnv = Environment<PolytypeDeclaration, Type>;
 
 impl StaticsContext {
+    #[cfg(feature = "ffi")]
     pub(crate) fn collect_ffi_libs(&self) -> Vec<FfiLib> {
-        self
-            .dylibs
+        self.dylibs
             .iter()
             .enumerate()
             .map(|(i, lib)| FfiLib {
                 lib_name: lib.to_str().unwrap().to_string(),
-                function_names: {
-                    self.dylib_to_funcs[&(i as u32)]
-                        .iter()
-                        .cloned()
-                        .collect()
-                },
+                function_names: { self.dylib_to_funcs[&(i as u32)].iter().cloned().collect() },
                 function_policies: { self.dylib_func_policies[i].clone() },
             })
             .collect()
