@@ -103,6 +103,7 @@ impl FromIterator<Value> for ValueSeq {
     }
 }
 
+// TODO: a lot of these should really *NOT* be non-inlined calls into a C lib, that's an insane performance penalty...
 struct IntrinsicFuncs {
     alloc_aggregate: FuncId,
     array_new: FuncId,
@@ -139,6 +140,11 @@ struct IntrinsicFuncs {
     modulo: FuncId,
 }
 
+struct LoopBlocks {
+    condition_block: Block,
+    exit_block: Block,
+}
+
 // Used when lowering a single function
 pub struct FunctionContext<'a> {
     builder: FunctionBuilder<'a>,
@@ -146,7 +152,7 @@ pub struct FunctionContext<'a> {
     variables: HashMap<AstNode, Vec<Variable>>,
     function_refs: HashMap<FuncId, ir::FuncRef>,
     data_refs: HashMap<DataId, ir::GlobalValue>,
-    loop_blocks: Vec<(Block, Block)>,
+    loop_blocks: Vec<LoopBlocks>,
     return_area: Option<Value>,
 }
 
@@ -501,6 +507,7 @@ pub(crate) fn lower(
             include_str!("../../abra_runtime/src/lib.rs")
         ),
     )?;
+    // TODO: compiling this every time is bad!
     let mut rustc = Command::new("rustc");
     rustc
         .arg("--edition=2024")
@@ -1682,13 +1689,13 @@ impl LoweringContext {
                 return ControlFlow::Break(());
             }
             StmtKind::Break => {
-                let (_, exit_block) = func.loop_blocks.last().unwrap();
-                func.builder.ins().jump(*exit_block, &[]);
+                let exit_block = func.loop_blocks.last().unwrap().exit_block;
+                func.builder.ins().jump(exit_block, &[]);
                 return ControlFlow::Break(());
             }
             StmtKind::Continue => {
-                let (condition_block, _) = func.loop_blocks.last().unwrap();
-                func.builder.ins().jump(*condition_block, &[]);
+                let condition_block = func.loop_blocks.last().unwrap().condition_block;
+                func.builder.ins().jump(condition_block, &[]);
                 return ControlFlow::Break(());
             }
             StmtKind::WhileLoop(cond, statements) => {
@@ -1711,7 +1718,10 @@ impl LoweringContext {
 
                 func.builder.switch_to_block(body_block);
                 func.builder.seal_block(body_block);
-                func.loop_blocks.push((condition_block, exit_block));
+                func.loop_blocks.push(LoopBlocks {
+                    condition_block,
+                    exit_block,
+                });
                 let body_result = self.lower_stmts(statements, func);
                 func.loop_blocks.pop();
                 if body_result.is_continue() {
@@ -1756,7 +1766,10 @@ impl LoweringContext {
                 let types = self.lower_types(&pat.ty);
                 let values = self.emit_load(option, 8, &types, func);
                 self.handle_pat_bindings(pat, &values, func);
-                func.loop_blocks.push((condition_block, exit_block));
+                func.loop_blocks.push(LoopBlocks {
+                    condition_block,
+                    exit_block,
+                });
                 let body_result = self.lower_stmts(body, func);
                 func.loop_blocks.pop();
                 if body_result.is_continue() {
