@@ -853,33 +853,33 @@ impl Translator {
                     None => Vec::new(),
                     Some(PatVariantData::Positional(inner)) => {
                         if e.variants[*variant].fields.len() == 1 {
-                            vec![inner.clone()]
+                            vec![self.translate_pat(inner, st, mono)]
                         } else {
                             let PatKind::Tuple(fields) = &*inner.kind else { unreachable!() };
-                            fields.clone()
+                            fields
+                                .iter()
+                                .map(|field| self.translate_pat(field, st, mono))
+                                .collect()
                         }
                     }
                     Some(PatVariantData::Named(fields)) => e.variants[*variant]
                         .fields
                         .iter()
                         .map(|field| {
-                            fields
+                            let pat = &fields
                                 .iter()
                                 .find(|(name, _)| {
                                     Some(&name.v) == field.name.as_ref().map(|n| &n.v)
                                 })
                                 .unwrap()
-                                .1
-                                .clone()
+                                .1;
+                            self.translate_pat(pat, st, mono)
                         })
                         .collect(),
                 };
                 mir::PatKind::Variant {
                     tag: *variant,
-                    fields: fields
-                        .iter()
-                        .map(|field| self.translate_pat(field, st, mono))
-                        .collect(),
+                    fields,
                 }
             }
             PatKind::Void => mir::PatKind::Void,
@@ -895,7 +895,10 @@ impl Translator {
             ),
             PatKind::Struct(name, fields) => {
                 let fields = match fields {
-                    PatStructFields::Positional(fields) => fields.clone(),
+                    PatStructFields::Positional(fields) => fields
+                        .iter()
+                        .map(|field| self.translate_pat(field, st, mono))
+                        .collect(),
                     PatStructFields::Named(fields) => {
                         let Declaration::Struct(def) = &self.statics.resolution_map[&name.id]
                         else {
@@ -904,22 +907,17 @@ impl Translator {
                         def.fields
                             .iter()
                             .map(|field| {
-                                fields
+                                let pat = &fields
                                     .iter()
                                     .find(|(name, _)| name.v == field.name.v)
                                     .unwrap()
-                                    .1
-                                    .clone()
+                                    .1;
+                                self.translate_pat(pat, st, mono)
                             })
                             .collect()
                     }
                 };
-                mir::PatKind::Struct(
-                    fields
-                        .iter()
-                        .map(|field| self.translate_pat(field, st, mono))
-                        .collect(),
-                )
+                mir::PatKind::Struct(fields)
             }
             PatKind::Or(left, right) => mir::PatKind::Or(
                 self.translate_pat(left, st, mono).into(),
