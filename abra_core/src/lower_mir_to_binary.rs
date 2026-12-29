@@ -572,15 +572,11 @@ impl LoweringContext {
                 parameter_ranges.push(start..end);
                 start = end;
             }
-            function_signatures.push(sig);
             let func_id = self
                 .module
-                .declare_function(
-                    &func.fully_qualified_name,
-                    Linkage::Local,
-                    function_signatures.last().unwrap(),
-                )
+                .declare_function(&func.fully_qualified_name, Linkage::Local, &sig)
                 .unwrap(); // TODO: don't unwrap
+            function_signatures.push(sig);
             self.function_declarations.push(FunctionDeclaration {
                 func_id,
                 return_types,

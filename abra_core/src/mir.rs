@@ -99,22 +99,6 @@ pub(crate) enum ExprKind {
     // TaskBlock
 }
 
-/*
-    AnonymousFunction(Vec<ArgMaybeAnnotated>, Option<Rc<Type>>, Rc<Expr>),
-    IfElse(Rc<Expr>, Rc<Stmt>, Option<Rc<Stmt>>),
-    Match(Rc<Expr>, Vec<Rc<MatchArm>>),
-    Block(Vec<Rc<Stmt>>),
-    BinOp(Rc<Expr>, BinaryOperator, Rc<Expr>),
-    Unop(PrefixOp, Rc<Expr>),
-    FuncCall(Rc<Expr>, Vec<FuncCallArg>),
-    Tuple(Vec<Rc<Expr>>),
-    MemberAccess(Rc<Expr>, Rc<Identifier>),
-    MemberAccessLeadingDot(Rc<Identifier>),
-    IndexAccess(Rc<Expr>, Rc<Expr>),
-    Unwrap(Rc<Expr>),
-    Try(Rc<Expr>),
-    TaskBlock(Rc<Expr>),
-*/
 #[derive(Debug)]
 pub(crate) struct Stmt {
     pub(crate) kind: StmtKind,
@@ -166,19 +150,3 @@ pub(crate) enum PatKind {
     Struct(Vec<Pat>),
     Or(Box<Pat>, Box<Pat>),
 }
-
-/*
-    Wildcard,
-    Binding(String),
-    Variant(Vec<Rc<Identifier>>, Rc<Identifier>, Option<PatVariantData>),
-    Void,
-    Int(AbraInt),
-    Float(String),
-    Bool(bool),
-    Str(String),
-    Tuple(Vec<Rc<Pat>>),
-    // struct patterns match every field, either all positionally or all by name,
-    // e.g. Point(a, b) or Point(x = a, y = b)
-    Struct(Rc<Identifier>, PatStructFields),
-    Or(Rc<Pat>, Rc<Pat>),
-*/
