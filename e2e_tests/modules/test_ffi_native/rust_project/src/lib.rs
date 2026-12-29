@@ -19,6 +19,22 @@ pub mod ffi {
                 test_ffi_native::pass_int(i);
             }
         }
+        /// # Safety
+        /// `vm` must be non-null and valid.
+        #[unsafe(export_name = "abra_ffi$test_ffi_native$pass_bool")]
+        pub unsafe extern "C" fn pass_bool(i: bool) {
+            unsafe {
+                test_ffi_native::pass_bool(i);
+            }
+        }
+        /// # Safety
+        /// `vm` must be non-null and valid.
+        #[unsafe(export_name = "abra_ffi$test_ffi_native$pass_void")]
+        pub unsafe extern "C" fn pass_void() {
+            unsafe {
+                test_ffi_native::pass_void(());
+            }
+        }
         #[allow(dead_code)]
         pub struct MyStruct {
             pub i: AbraInt,

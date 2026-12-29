@@ -1,14 +1,16 @@
 #foreign
 fn pass_int(i: int) -> int
 
+// TODO: add float one
+
 // TODO: enable these one-by-one
 
-// #foreign
-// fn pass_bool(i: bool) -> bool
-//
-// #foreign
-// fn pass_void(v: void) -> void
-//
+#foreign
+fn pass_bool(i: bool) -> bool
+
+#foreign
+fn pass_void(v: void) -> void
+
 // #foreign
 // fn pass_string(s: string) -> string
 //
