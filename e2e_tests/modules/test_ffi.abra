@@ -2,7 +2,10 @@
 fn pass_int(i: int) -> int
 
 #foreign
-fn pass_bool(i: bool) -> bool
+fn pass_float(f: float) -> float
+
+#foreign
+fn pass_bool(b: bool) -> bool
 
 #foreign
 fn pass_void(v: void) -> void

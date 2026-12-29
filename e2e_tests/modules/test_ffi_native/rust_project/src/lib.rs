@@ -19,9 +19,15 @@ pub mod ffi {
         }
         /// # Safety
         /// `vm` must be non-null and valid.
+        #[unsafe(export_name = "abra_ffi$test_ffi_native$pass_float")]
+        pub unsafe extern "C" fn pass_float(f: f64) -> f64 {
+            unsafe { test_ffi_native::pass_float(f) }
+        }
+        /// # Safety
+        /// `vm` must be non-null and valid.
         #[unsafe(export_name = "abra_ffi$test_ffi_native$pass_bool")]
-        pub unsafe extern "C" fn pass_bool(i: bool) -> bool {
-            unsafe { test_ffi_native::pass_bool(i) }
+        pub unsafe extern "C" fn pass_bool(b: bool) -> bool {
+            unsafe { test_ffi_native::pass_bool(b) }
         }
         /// # Safety
         /// `vm` must be non-null and valid.

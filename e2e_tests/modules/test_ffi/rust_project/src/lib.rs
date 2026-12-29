@@ -24,12 +24,23 @@ pub mod ffi {
         }
         /// # Safety
         /// `vm` must be non-null and valid.
+        #[unsafe(export_name = "abra_ffi$test_ffi$pass_float")]
+        pub unsafe extern "C" fn pass_float(_vm: *mut c_void, vm_funcs: *const AbraVmFunctions) {
+            unsafe {
+                let _vm_funcs: &AbraVmFunctions = &*vm_funcs;
+                let f = <f64>::from_vm_unsafe(_vm, _vm_funcs);
+                let ret: f64 = test_ffi::pass_float(f);
+                ret.to_vm_unsafe(_vm, _vm_funcs);
+            }
+        }
+        /// # Safety
+        /// `vm` must be non-null and valid.
         #[unsafe(export_name = "abra_ffi$test_ffi$pass_bool")]
         pub unsafe extern "C" fn pass_bool(_vm: *mut c_void, vm_funcs: *const AbraVmFunctions) {
             unsafe {
                 let _vm_funcs: &AbraVmFunctions = &*vm_funcs;
-                let i = <bool>::from_vm_unsafe(_vm, _vm_funcs);
-                let ret: bool = test_ffi::pass_bool(i);
+                let b = <bool>::from_vm_unsafe(_vm, _vm_funcs);
+                let ret: bool = test_ffi::pass_bool(b);
                 ret.to_vm_unsafe(_vm, _vm_funcs);
             }
         }
