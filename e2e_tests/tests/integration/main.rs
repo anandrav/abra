@@ -81,16 +81,15 @@ fn test_ffi_native() {
     command!("cargo build --package abra_module_test_ffi_native").unwrap();
     let tempfile = TempFile::new();
     let tempfile_name = tempfile.path.to_str().unwrap();
-    let cmd = format!("cargo run --package abra_cli --bin abra -- --native -o {} --standard-modules modules ffi_native.abra", tempfile_name);
-    let result =
-        command!(cmd)
-            .unwrap();
+    let cmd = format!(
+        "cargo run --package abra_cli --bin abra -- --native -o {} --standard-modules modules ffi_native.abra",
+        tempfile_name
+    );
+    let result = command!(cmd).unwrap();
     assert!(result.status.success());
     println!("tempfile_name: {}", tempfile_name);
     let cmd = tempfile_name;
-    let output =
-        command!(cmd)
-            .unwrap();
+    let output = command!(cmd).unwrap();
 
     let stdout_str = String::from_utf8_lossy(&output.stdout);
     println!("{stdout_str}");
@@ -100,25 +99,24 @@ fn test_ffi_native() {
         r#"35
 false
 nil
-"#
-//         r#"35
-// false
-// nil
-// mystring
-// 23
-// true
-// nil
-// another
-// yet another
-// (true, 2, 3)
-// some
-// [ 1, 2, 3, 4, 5, 6 ]
-// [ [ a, b ], [ c ] ]
-// 42 test
-// 99
-// true
-// programs=["echo"] stdin=None
-// "#
+"# //         r#"35
+           // false
+           // nil
+           // mystring
+           // 23
+           // true
+           // nil
+           // another
+           // yet another
+           // (true, 2, 3)
+           // some
+           // [ 1, 2, 3, 4, 5, 6 ]
+           // [ [ a, b ], [ c ] ]
+           // 42 test
+           // 99
+           // true
+           // programs=["echo"] stdin=None
+           // "#
     );
 }
 

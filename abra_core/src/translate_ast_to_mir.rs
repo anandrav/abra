@@ -1,7 +1,4 @@
-use crate::ast::{
-    AssignOperator, AstNode, BinaryOperator, Expr, ExprKind, FileAst, FuncDef, InterfaceDef,
-    ItemKind, Location, NodeId, Pat, PatKind, PatStructFields, PatVariantData, Stmt, StmtKind,
-};
+use crate::ast::{AssignOperator, AstNode, BinaryOperator, Expr, ExprKind, FileAst, FuncDecl, FuncDef, InterfaceDef, ItemKind, Location, NodeId, Pat, PatKind, PatStructFields, PatVariantData, Stmt, StmtKind};
 use crate::intrinsic::IntrinsicOperation;
 use crate::mir;
 use crate::mir::MirContext;
@@ -11,9 +8,10 @@ use crate::statics::{Declaration, FuncResolutionKind, PolytypeDeclaration, Stati
 use crate::translate_helpers::*;
 use crate::variable_analysis::analyze_function;
 use std::mem::take;
+use std::path::PathBuf;
 use std::rc::Rc;
 use utils::id_set::IdSet;
-
+use crate::assembly::Instr;
 // TODO: weird to import from bytecode translation stuff, so clean up by putting in a common file later?
 
 pub(crate) struct Translator {
@@ -45,6 +43,7 @@ enum FuncKind {
         captures: Vec<Capture>,
     },
     FunctionValue(AstNode),
+    ForeignFunctionWrapper { func_decl: Rc<FuncDecl>, libname: PathBuf, symbol: String },
 }
 
 #[derive(Debug, Clone, PartialOrd, Ord, PartialEq, Eq, Hash)]
@@ -174,6 +173,9 @@ impl Translator {
                 fully_qualified_name,
             };
         }
+        if let FuncKind::ForeignFunctionWrapper {func_decl, libname, symbol } = &desc.kind {
+            // TODO: what do I do here? Need to generate stub or something? Need to call into the library?
+        }
         let mono = MonomorphEnv::empty();
         let (args, body, source, captures) = match &desc.kind {
             FuncKind::NamedFunc(def) => (&def.args, &def.body, def.name.node(), None),
@@ -190,6 +192,7 @@ impl Translator {
                 (args, body, expr.node(), Some(captures))
             }
             FuncKind::FunctionValue(_) => unreachable!(),
+            FuncKind::ForeignFunctionWrapper {..} => unreachable!(),
         };
         let signature = self.statics.solution_of_node(source).unwrap();
         if let Some(overloaded_signature) = &desc.overloaded_signature {
@@ -705,6 +708,19 @@ impl Translator {
             Declaration::FreeFunction(FuncResolutionKind::Ordinary(f))
             | Declaration::MemberFunction(f) => {
                 let id = self.function_id(f, signature, st);
+                mir::ExprKind::FuncCall(id, args)
+            }
+            Declaration::FreeFunction(FuncResolutionKind::_Foreign{decl, libname, symbol}) => {
+                let desc = FuncDesc {
+                    kind: FuncKind::ForeignFunctionWrapper {
+                        func_decl: decl.clone(),
+                        libname: libname.clone(),
+                        symbol: symbol.clone(),
+                    },
+                    overloaded_signature: None,
+                };
+
+                let id = queue_function(desc, st);
                 mir::ExprKind::FuncCall(id, args)
             }
             Declaration::InterfaceMethod {

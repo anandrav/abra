@@ -311,23 +311,8 @@ impl Translator {
             lineno_table: st.lineno_table,
             function_name_table: st.function_name_table,
             #[cfg(feature = "ffi")]
-            ffi_libs: {
-                self.statics
-                    .dylibs
-                    .iter()
-                    .enumerate()
-                    .map(|(i, lib)| FfiLib {
-                        lib_name: lib.to_str().unwrap().to_string(),
-                        function_names: {
-                            self.statics.dylib_to_funcs[&(i as u32)]
-                                .iter()
-                                .cloned()
-                                .collect()
-                        },
-                        function_policies: { self.statics.dylib_func_policies[i].clone() },
-                    })
-                    .collect()
-            },
+            ffi_libs: self.statics
+                .collect_ffi_libs(),
         }
     }
 

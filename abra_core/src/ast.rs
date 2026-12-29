@@ -440,6 +440,7 @@ impl FuncDecl {
     }
 }
 
+// TODO: what the hell is this again? Figure it out. Do we really need both?
 #[cfg(feature = "ffi")]
 #[derive(Debug, Clone, Copy, PartialOrd, Ord, PartialEq, Eq, Hash)]
 pub(crate) enum ForeignCallPolicy {
