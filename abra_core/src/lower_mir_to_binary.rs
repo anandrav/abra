@@ -651,7 +651,7 @@ impl LoweringContext {
             for capture in captures {
                 let types = self.lower_types(&capture.ty);
                 let values = self.emit_load(pointer, offset, &types, &mut function_context);
-                self.handle_pat_bindings(&capture.pat, &values, &mut function_context);
+                self.handle_pat_bindings(capture, &values, &mut function_context);
                 offset += types.len() * 8;
             }
         }
@@ -661,7 +661,7 @@ impl LoweringContext {
             let values: ValueSeq = function_context.builder.block_params(entry_block)[range]
                 .to_vec()
                 .into();
-            self.handle_pat_bindings(&param.pat, &values, &mut function_context);
+            self.handle_pat_bindings(param, &values, &mut function_context);
         }
         if let ControlFlow::Continue(mut values) =
             self.lower_expr(&func.body, &mut function_context)

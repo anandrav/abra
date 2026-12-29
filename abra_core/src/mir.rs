@@ -30,17 +30,12 @@ impl MirContext {
 }
 
 pub(crate) struct Function {
-    pub(crate) params: Vec<Parameter>,
+    pub(crate) params: Vec<Pat>,
     // Closure entries receive their object before the explicit arguments.
-    pub(crate) captures: Option<Vec<Parameter>>,
+    pub(crate) captures: Option<Vec<Pat>>,
     pub(crate) body: Expr,
     pub(crate) ret_ty: Monotype,
     pub(crate) fully_qualified_name: String,
-}
-
-pub(crate) struct Parameter {
-    pub(crate) pat: Pat,
-    pub(crate) ty: Monotype,
 }
 
 #[derive(Debug)]

@@ -27,7 +27,7 @@ pub(crate) struct TranslatorState {
     func_queue: Vec<FuncDesc>,
 
     mir_context: MirContext, // building this to be used by later stage of compiler
-    in_function: bool,
+    generating_main_function: bool,
 }
 
 #[derive(Debug, Clone, PartialOrd, Ord, PartialEq, Eq, Hash)]
@@ -85,6 +85,7 @@ impl Translator {
         let mut funcs = vec![];
 
         // main function
+        st.generating_main_function = true;
         let main = if let Some(main_ast) = self.file_asts.first() {
             let mut stmts = vec![];
             for item in main_ast.items.iter() {
@@ -114,8 +115,8 @@ impl Translator {
         } else {
             unreachable!("program has no main file")
         };
+        st.generating_main_function = false;
 
-        st.in_function = true;
         while !st.func_queue.is_empty() {
             // Generate mir for function bodies
             for desc in take(&mut st.func_queue) {
@@ -156,8 +157,8 @@ impl Translator {
             let mut args = Vec::new();
             for ty in arg_tys {
                 let ty = ty.monotype().unwrap();
-                let (pat, value) = temporary_binding("argument", ty.clone(), source.location(), st);
-                params.push(mir::Parameter { pat, ty });
+                let (pat, value) = temporary_binding("argument", ty, source.location(), st);
+                params.push(pat);
                 args.push(value);
             }
             return mir::Function {
@@ -203,24 +204,32 @@ impl Translator {
             .iter()
             .zip(arg_tys)
             .map(|(arg, ty)| {
-                parameter(
-                    &arg.name.v,
-                    arg.name.node(),
-                    ty.subst(&mono).monotype().unwrap(),
-                    st,
-                )
+                let id = NodeId::new();
+                let node = arg.name.node();
+                let span = node.location().clone();
+                st.mir_context.resolution_map.insert(id, node);
+                mir::Pat {
+                    kind: mir::PatKind::Binding,
+                    ty: ty.subst(&mono).monotype().unwrap(),
+                    span,
+                    id,
+                }
             })
             .collect();
         let captures = captures.map(|captures| {
             captures
                 .iter()
                 .map(|capture| {
-                    parameter(
-                        "capture",
-                        capture.node.clone(),
-                        capture.ty.monotype().unwrap(),
-                        st,
-                    )
+                    let id = NodeId::new();
+                    st.mir_context
+                        .resolution_map
+                        .insert(id, capture.node.clone());
+                    mir::Pat {
+                        kind: mir::PatKind::Binding,
+                        ty: capture.ty.monotype().unwrap(),
+                        span: capture.node.location().clone(),
+                        id,
+                    }
                 })
                 .collect()
         });
@@ -290,11 +299,11 @@ impl Translator {
             StmtKind::Expr(expr) => mir::StmtKind::Expr(self.translate_expr(expr, st, mono).into()),
             StmtKind::Continue => mir::StmtKind::Continue,
             StmtKind::Break => mir::StmtKind::Break,
-            StmtKind::Return(expr) => mir::StmtKind::Return(if st.in_function {
+            StmtKind::Return(expr) => mir::StmtKind::Return(if st.generating_main_function {
+                None
+            } else {
                 expr.as_ref()
                     .map(|expr| self.translate_expr(expr, st, mono).into())
-            } else {
-                None
             }),
 
             StmtKind::WhileLoop(cond, statements) => mir::StmtKind::WhileLoop(
@@ -934,21 +943,6 @@ fn queue_function(desc: FuncDesc, st: &mut TranslatorState) -> u32 {
     let id = st.func_ids.insert(desc.clone());
     st.func_queue.push(desc);
     id
-}
-
-fn parameter(_name: &str, node: AstNode, ty: Monotype, st: &mut TranslatorState) -> mir::Parameter {
-    let id = NodeId::new();
-    let span = node.location().clone();
-    st.mir_context.resolution_map.insert(id, node);
-    mir::Parameter {
-        pat: mir::Pat {
-            kind: mir::PatKind::Binding,
-            ty: ty.clone(),
-            span,
-            id,
-        },
-        ty,
-    }
 }
 
 fn temporary_binding(
