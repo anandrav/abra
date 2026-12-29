@@ -585,14 +585,15 @@ impl LoweringContext {
             });
         }
 
-        for (index, func) in mir_program
+        for (index, (func, signature)) in mir_program
             .funcs
             .iter()
             .chain(std::iter::once(&mir_program.main))
+            .zip(function_signatures)
             .enumerate()
         {
             let mut context = self.module.make_context();
-            context.func.signature = function_signatures[index].clone();
+            context.func.signature = signature;
 
             self.lower_function(func, index, &mut context.func);
 
