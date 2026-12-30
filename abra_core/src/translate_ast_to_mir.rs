@@ -86,35 +86,35 @@ impl Translator {
 
         // main function
         st.generating_main_function = true;
-        let main = if let Some(main_ast) = self.file_asts.first() {
-            let mut stmts = vec![];
-            for item in main_ast.items.iter() {
-                match &*item.kind {
-                    ItemKind::FuncDecl(_)
-                    | ItemKind::FuncDef(_)
-                    | ItemKind::TypeDef(_)
-                    | ItemKind::InterfaceDef(_)
-                    | ItemKind::InterfaceImpl(_)
-                    | ItemKind::Extension(_)
-                    | ItemKind::Import(_, _) => {}
-                    ItemKind::Stmt(stmt) => stmts.push(self.translate_stmt(stmt, st, &mono)),
-                }
-            }
-            let body = mir::Expr {
-                kind: mir::ExprKind::Block(stmts),
-                span: main_ast.loc.clone(),
-                id: NodeId::new(),
-            };
-            mir::Function {
-                params: vec![],
-                captures: None,
-                body,
-                ret_ty: Monotype::Void,
-                fully_qualified_name: "abra_main".to_string(),
-            }
-        } else {
+        let Some(main_ast) = self.file_asts.first() else {
             unreachable!("program has no main file")
         };
+        let mut stmts = vec![];
+        for item in main_ast.items.iter() {
+            match &*item.kind {
+                ItemKind::FuncDecl(_)
+                | ItemKind::FuncDef(_)
+                | ItemKind::TypeDef(_)
+                | ItemKind::InterfaceDef(_)
+                | ItemKind::InterfaceImpl(_)
+                | ItemKind::Extension(_)
+                | ItemKind::Import(_, _) => {}
+                ItemKind::Stmt(stmt) => stmts.push(self.translate_stmt(stmt, st, &mono)),
+            }
+        }
+        let body = mir::Expr {
+            kind: mir::ExprKind::Block(stmts),
+            span: main_ast.loc.clone(),
+            id: NodeId::new(),
+        };
+        let main = mir::Function {
+            params: vec![],
+            captures: None,
+            body,
+            ret_ty: Monotype::Void,
+            fully_qualified_name: "abra_main".to_string(),
+        };
+
         st.generating_main_function = false;
 
         while !st.func_queue.is_empty() {
@@ -129,7 +129,15 @@ impl Translator {
         }
 
         let mir_context = take(&mut st.mir_context);
-        (mir::Program { main, funcs }, mir_context)
+        let main_file_name = main_ast.package_name_str.clone();
+        (
+            mir::Program {
+                main_file_name,
+                main,
+                funcs,
+            },
+            mir_context,
+        )
     }
 
     fn get_ty(&self, mono: &MonomorphEnv, node: AstNode) -> Option<Type> {

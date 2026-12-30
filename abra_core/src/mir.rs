@@ -11,6 +11,7 @@ use crate::vm::AbraInt;
 use utils::hash::HashMap;
 
 pub(crate) struct Program {
+    pub(crate) main_file_name: String,
     pub(crate) main: Function,
     // Function IDs are indices into this vector.
     pub(crate) funcs: Vec<Function>,

@@ -404,10 +404,11 @@ pub(crate) fn lower(
     if target.pointer_width() != Ok(PointerWidth::U64)
         || target.endianness() != Ok(Endianness::Little)
     {
+        // TODO: why is std::io::Error used here? Doesnt really add anything. Could just use a String lol. Probably a custom error type enum
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             format!(
-                "Unsupported native target '{target}': only 64-bit little-endian targets are supported"
+                "Unsupported target '{target}': only 64-bit little-endian targets are supported"
             ),
         ));
     }
@@ -422,6 +423,7 @@ pub(crate) fn lower(
 
         let flags = settings::Flags::new(builder);
 
+        // TODO: why not just panic, why bubble up an error for this? If these fail, is it an error to be reported to the user or a "bug"? Need a macro for bugs?
         isa::lookup(target.clone())
             .map_err(|error| {
                 std::io::Error::new(
@@ -438,7 +440,7 @@ pub(crate) fn lower(
     };
 
     let mut module = {
-        let translation_unit_name = b"output_a_binary"; // TODO: use a name derived from the program's mainfile name
+        let translation_unit_name = program.main_file_name.as_bytes();
         let libcall_names = cranelift_module::default_libcall_names();
         let builder = ObjectBuilder::new(isa.clone(), translation_unit_name, libcall_names)
             .map_err(|error| {
