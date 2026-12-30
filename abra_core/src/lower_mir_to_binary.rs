@@ -599,15 +599,7 @@ impl LoweringContext {
             .zip(function_signatures)
             .enumerate()
         {
-            let mut context = self.module.make_context();
-            context.func.signature = signature;
-
-            self.lower_function(func, index, &mut context.func);
-
-            let declaration = self.function_declarations[index].func_id;
-            self.module
-                .define_function(declaration, &mut context)
-                .unwrap(); // TODO: don't unwrap
+            self.lower_function(func, index, signature);
         }
 
         self.function_declarations.last().unwrap().func_id
@@ -629,10 +621,12 @@ impl LoweringContext {
         }
     }
 
-    fn lower_function(&mut self, func: &Function, function_index: usize, ir: &mut ir::Function) {
+    fn lower_function(&mut self, func: &Function, function_index: usize, signature: Signature) {
         let config = self.module.target_config();
+        let mut func_context = self.module.make_context();
+        func_context.func.signature = signature;
         let mut builder_context = FunctionBuilderContext::new();
-        let mut builder = FunctionBuilder::new(ir, &mut builder_context);
+        let mut builder = FunctionBuilder::new(&mut func_context.func, &mut builder_context);
 
         let entry_block = builder.create_block();
         builder.append_block_params_for_function_params(entry_block);
@@ -678,6 +672,11 @@ impl LoweringContext {
 
         function_context.builder.seal_block(entry_block);
         function_context.builder.finalize(config);
+
+        let declaration = self.function_declarations[function_index].func_id;
+        self.module
+            .define_function(declaration, &mut func_context)
+            .unwrap(); // TODO: don't unwrap
     }
 
     fn check_integer_overflow(&mut self, overflow: Value, func: &mut FunctionContext) {
