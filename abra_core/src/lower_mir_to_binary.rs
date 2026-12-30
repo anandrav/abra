@@ -473,26 +473,24 @@ pub(crate) fn lower(
             .module
             .declare_function("main", Linkage::Export, &signature)
             .unwrap();
-        let mut cranelift_function_context = ctx.module.make_context();
-        cranelift_function_context.func.signature = signature;
-        let mut cranelift_function_builder_context = FunctionBuilderContext::new();
-        let mut cranelift_function_builder = FunctionBuilder::new(
-            &mut cranelift_function_context.func,
-            &mut cranelift_function_builder_context,
-        );
-        let block = cranelift_function_builder.create_block();
-        cranelift_function_builder.switch_to_block(block);
-        cranelift_function_builder.seal_block(block);
+        // stupid Cranelift boilerplate :P
+        let mut cl_func_ctx = ctx.module.make_context();
+        cl_func_ctx.func.signature = signature;
+        let mut cl_func_builder_ctx = FunctionBuilderContext::new();
+        let mut cl_func_builder =
+            FunctionBuilder::new(&mut cl_func_ctx.func, &mut cl_func_builder_ctx);
+        // the IR for the main shim
+        let block = cl_func_builder.create_block();
+        cl_func_builder.switch_to_block(block);
+        cl_func_builder.seal_block(block);
         let callee = ctx
             .module
-            .declare_func_in_func(abra_main, cranelift_function_builder.func);
-        cranelift_function_builder.ins().call(callee, &[]);
-        let status = cranelift_function_builder.ins().iconst(types::I32, 0);
-        cranelift_function_builder.ins().return_(&[status]);
-        cranelift_function_builder.finalize(config);
-        ctx.module
-            .define_function(main, &mut cranelift_function_context)
-            .unwrap();
+            .declare_func_in_func(abra_main, cl_func_builder.func);
+        cl_func_builder.ins().call(callee, &[]);
+        let status = cl_func_builder.ins().iconst(types::I32, 0);
+        cl_func_builder.ins().return_(&[status]);
+        cl_func_builder.finalize(config);
+        ctx.module.define_function(main, &mut cl_func_ctx).unwrap();
     }
 
     let object_contents = ctx.module.finish().emit().unwrap();
