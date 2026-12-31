@@ -4,7 +4,7 @@
 use abra_core::FileData;
 use abra_core::OsFileProvider;
 #[cfg(unix)]
-use std::os::unix::process::CommandExt;
+use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::process::{Command, exit};
 use utils::tempfile::TempFile;
@@ -279,17 +279,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // compile to native
+    let tempfile = (!args.build).then(TempFile::new);
     let output_file = if args.build {
         match args.output {
             Some(s) => PathBuf::new().join(s),
             None => PathBuf::new().join(main_file_name).with_extension(""),
         }
     } else {
-        let tempfile = TempFile::new();
-        let path = tempfile.path.clone();
-        // TODO: we're just leaking lots of files in temp
-        std::mem::forget(tempfile);
-        path
+        tempfile.as_ref().unwrap().path.clone()
     };
     let options = abra_core::NativeOptions {
         target: args.target,
@@ -304,6 +301,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Ok(_) => {}
         Err(err) => {
             err.emit();
+            drop(tempfile);
             exit(1);
         }
     }
@@ -312,16 +310,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut command = Command::new(&output_file);
         command.args(&args.abra_program_args);
 
-        #[cfg(unix)]
-        {
-            return Err(command.exec().into());
+        fn run_native(command: &mut Command) -> std::io::Result<std::process::ExitStatus> {
+            #[cfg(unix)]
+            {
+                use signal_hook::{consts::SIGINT, consts::SIGTERM, iterator::Signals};
+
+                let mut signals = Signals::new([SIGINT, SIGTERM])?;
+                let mut child = command.spawn()?;
+                loop {
+                    for signal in signals.pending() {
+                        unsafe { libc::kill(child.id() as libc::pid_t, signal) };
+                    }
+                    if let Some(status) = child.try_wait()? {
+                        return Ok(status);
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            }
+
+            #[cfg(not(unix))]
+            command.status()
         }
 
+        let status = run_native(&mut command);
+        drop(tempfile);
+
+        let status = status?;
+
+        #[cfg(unix)]
+        let code = status
+            .code()
+            .unwrap_or_else(|| status.signal().map_or(1, |signal| 128 + signal));
+
         #[cfg(not(unix))]
-        {
-            let status = command.status()?;
-            exit(status.code().unwrap_or(1));
-        }
+        let code = status.code().unwrap_or(1);
+
+        exit(code);
     }
 
     Ok(())

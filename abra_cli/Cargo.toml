@@ -15,5 +15,9 @@ abra_core = { workspace = true, features = ["ffi"] }
 lexopt = "0.3.2"
 utils = { workspace = true }
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+signal-hook = "0.4"
+
 [build-dependencies]
 abra_core = { workspace = true, features = ["ffi"] }

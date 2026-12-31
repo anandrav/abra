@@ -12,6 +12,8 @@ version = "0.0.0"
 dependencies = [
  "abra_core",
  "lexopt",
+ "libc",
+ "signal-hook 0.4.6",
  "utils",
 ]
 
