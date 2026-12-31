@@ -1,3 +1,5 @@
+use core/env
+
 let args = get_args()
 
 for arg in args {

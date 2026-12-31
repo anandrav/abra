@@ -9,9 +9,6 @@ use std::path::PathBuf;
 use std::process::{Command, exit};
 use utils::tempfile::TempFile;
 
-mod generated;
-use generated::*;
-
 #[derive(Debug)]
 struct Args {
     file: String,
@@ -255,19 +252,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if let Some(error) = status.error() {
                         eprint!("{error}");
                         exit(1);
-                    }
-                    // handle pending host functions
-                    for thread in runtime.iter_threads_mut() {
-                        if let Some(pending_host_func) = thread.get_pending_host_func() {
-                            let host_func_args: HostFunctionArgs =
-                                HostFunctionArgs::from_vm(&mut *thread, pending_host_func);
-                            match host_func_args {
-                                HostFunctionArgs::GetArgs => {
-                                    HostFunctionRet::GetArgs(args.abra_program_args.clone())
-                                        .into_vm(&mut *thread);
-                                }
-                            }
-                        }
                     }
                 }
             }

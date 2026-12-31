@@ -18,10 +18,15 @@ The prelude provides basic I/O and program control:
 
 ```
 println("hello")             // print with newline (also: print, panic, assert)
-let args = get_args()        // command-line arguments as array<string>
 ```
 
-Reading stdin is provided by `core/io`.
+Reading stdin is provided by `core/io`. Command-line arguments are provided by `core/env`:
+
+```
+use core/env
+
+let args = get_args()        // array<string>, excluding the executable name
+```
 
 ### Built-in types
 

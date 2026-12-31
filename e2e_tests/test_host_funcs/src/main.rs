@@ -43,10 +43,6 @@ fn handle_host_func(runtime: &mut Runtime, status: RuntimeStatus) {
         // test single argument, multiple argument, no arguments
         // test void return value, single return value, tuple return value
         match host_func_args {
-            HostFunctionArgs::GetArgs => {
-                let _ = HostFunctionRet::GetArgs(vec![]);
-                panic!()
-            }
             HostFunctionArgs::Foo(_n, _s) => {
                 let _ = HostFunctionRet::Foo(0);
                 panic!()

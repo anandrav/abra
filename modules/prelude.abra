@@ -1,6 +1,3 @@
-#host
-fn get_args() -> array<string>
-
 interface Num {
     fn add(a: Self, b: Self) -> Self
     fn subtract(a: Self, b: Self) -> Self

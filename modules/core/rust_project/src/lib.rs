@@ -2316,6 +2316,16 @@ pub mod ffi {
             use std::ffi::c_void;
             /// # Safety
             /// `vm` must be non-null and valid.
+            #[unsafe(export_name = "abra_ffi$core$env$get_args")]
+            pub unsafe extern "C" fn get_args(_vm: *mut c_void, vm_funcs: *const AbraVmFunctions) {
+                unsafe {
+                    let _vm_funcs: &AbraVmFunctions = &*vm_funcs;
+                    let ret: Vec<String> = env::get_args();
+                    ret.to_vm_unsafe(_vm, _vm_funcs);
+                }
+            }
+            /// # Safety
+            /// `vm` must be non-null and valid.
             #[unsafe(export_name = "abra_ffi$core$env$get_var")]
             pub unsafe extern "C" fn get_var(_vm: *mut c_void, vm_funcs: *const AbraVmFunctions) {
                 unsafe {
