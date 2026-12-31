@@ -561,7 +561,7 @@ pub(crate) fn lower(
 
     // The object already defines main. Link it directly against the Cargo-built
     // runtime and the system libraries required by Rust's standard library.
-    let (runtime, native_libs) = build_runtime(&target)?;
+    let (runtime, native_libs) = get_or_build_runtime(&target)?;
     let mut linker = native_linker(&target, options);
     linker.arg(&object.path).arg(runtime);
     if target.environment == Environment::Msvc {
@@ -587,7 +587,21 @@ pub(crate) fn lower(
     Ok(())
 }
 
-fn build_runtime(target: &Triple) -> io::Result<(PathBuf, Vec<String>)> {
+fn get_or_build_runtime(target: &Triple) -> io::Result<(PathBuf, Vec<String>)> {
+    let library_name = if target.environment == Environment::Msvc {
+        "abra_runtime.lib"
+    } else {
+        "libabra_runtime.a"
+    };
+    if *target == target_lexicon::HOST {
+        let dir = crate::install::standard_modules_dir().with_file_name("runtime");
+        let runtime = dir.join(library_name);
+        let flags = fs::read_to_string(dir.join("native-static-libs"))?;
+        return Ok((
+            runtime,
+            flags.split_whitespace().map(str::to_owned).collect(),
+        ));
+    }
     let runtime_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../abra_runtime");
     // A separate target directory avoids contending with an invoking Cargo build.
     let target_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target/abra-native");
@@ -637,11 +651,6 @@ fn build_runtime(target: &Triple) -> io::Result<(PathBuf, Vec<String>)> {
         .split_whitespace()
         .map(str::to_owned)
         .collect();
-    let library_name = if target.environment == Environment::Msvc {
-        "abra_runtime.lib"
-    } else {
-        "libabra_runtime.a"
-    };
     let release_dir = target_dir.join(target.to_string()).join("release");
     Ok((release_dir.join(library_name), native_libs))
 }

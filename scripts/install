@@ -66,6 +66,18 @@ for manifest in ./modules/*/rust_project/Cargo.toml; do
 done
 printf "Done\n"
 
+printf "Installing Abra native runtime...\n"
+runtime_dir="$ABRA_SHARE/runtime"
+host_target=$(rustc -vV | sed -n 's/^host: //p')
+mkdir -p "$runtime_dir"
+cargo rustc --package abra_runtime --lib --release --target "$host_target" \
+  --target-dir target/abra-native --color=never -- --print=native-static-libs \
+  2>&1 | tee /dev/stderr | sed -n 's/^note: native-static-libs: //p' > "$runtime_dir/native-static-libs"
+runtime_lib=libabra_runtime.a
+if [[ "$host_target" == *-msvc ]]; then runtime_lib=abra_runtime.lib; fi
+cp "target/abra-native/$host_target/release/$runtime_lib" "$runtime_dir/"
+printf "Done\n"
+
 install_vim_syntax_highlighting() {
 VIM_DIR="$HOME/.vim"
 if [ -d "$VIM_DIR" ]; then
