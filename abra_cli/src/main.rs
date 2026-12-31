@@ -19,7 +19,6 @@ struct Args {
     native: bool,
     target: Option<String>,
     linker: Option<PathBuf>,
-    release: bool,
     output: Option<String>,
     debug_log: bool,
     abra_program_args: Vec<String>,
@@ -37,7 +36,6 @@ impl Args {
         let mut native = false;
         let mut target = None;
         let mut linker = None;
-        let mut release = false;
         let mut output = None;
         let mut debug_log = false;
         let mut abra_program_args = Vec::new();
@@ -65,9 +63,6 @@ impl Args {
                 }
                 Long("linker") => {
                     linker = Some(PathBuf::from(parser.value()?));
-                }
-                Long("release") => {
-                    release = true;
                 }
                 Short('o') | Long("output") => {
                     output = Some(parser.value()?.parse()?);
@@ -116,7 +111,6 @@ impl Args {
             native,
             target,
             linker,
-            release,
             output,
             debug_log,
             abra_program_args,
@@ -156,7 +150,6 @@ fn print_help() {
     {cyan}-n, --native{reset}                       Compile the program to a native executable
     {cyan}--target <TRIPLE>{reset}                  Native target triple (defaults to host; requires --native)
     {cyan}--linker <PATH>{reset}                    Override the native linker (requires --native)
-    {cyan}--release{reset}                          Optimize native compilation for speed
     {cyan}-o, --output{reset}                       Specify output file for native executable
     {cyan}--debug-log{reset}                        Enable internal debug logging (debug builds only)"
     );
@@ -241,7 +234,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             None => PathBuf::new().join(main_file_name).with_extension(""),
         };
         let options = abra_core::NativeOptions {
-            release: args.release,
             target: args.target,
             linker: args.linker,
         };

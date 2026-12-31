@@ -416,9 +416,7 @@ pub(crate) fn lower(
     let isa = {
         let mut builder = settings::builder();
 
-        builder
-            .set("opt_level", if options.release { "speed" } else { "none" })
-            .unwrap();
+        builder.set("opt_level", "speed").unwrap();
 
         builder.enable("is_pic").unwrap();
 
@@ -518,11 +516,7 @@ pub(crate) fn lower(
         .arg("--target")
         .arg(target.to_string())
         .arg("-C")
-        .arg(if options.release {
-            "opt-level=3"
-        } else {
-            "opt-level=0"
-        })
+        .arg("opt-level=3")
         .arg("-C")
         .arg("panic=abort")
         .arg("-C")

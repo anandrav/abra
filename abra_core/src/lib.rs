@@ -91,7 +91,6 @@ pub fn compile_bytecode_with_host_funcs(
 /// Options for compiling a native executable.
 #[derive(Debug, Default)]
 pub struct NativeOptions {
-    pub release: bool,
     /// Target triple; defaults to the platform running the compiler.
     pub target: Option<String>,
     /// Linker executable to use instead of rustc's default for the target.
@@ -110,7 +109,6 @@ pub fn compile_to_native(
         file_provider,
         output_file,
         &NativeOptions {
-            release,
             ..NativeOptions::default()
         },
     )
