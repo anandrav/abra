@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "ayu";
-            window.path_to_searchindex_js = "../searchindex-6c8a33a7.js";
+            window.path_to_searchindex_js = "../searchindex-0111e921.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-caa4a953.js"></script>
@@ -188,9 +188,12 @@ use ard/term
 <h3 id="built-in-functions"><a class="header" href="#built-in-functions">Built-in functions</a></h3>
 <p>The prelude provides basic I/O and program control:</p>
 <pre><code>println("hello")             // print with newline (also: print, panic, assert)
-let args = get_args()        // command-line arguments as array&lt;string&gt;
 </code></pre>
-<p>Reading stdin is provided by <code>core/io</code>.</p>
+<p>Reading stdin is provided by <code>core/io</code>. Command-line arguments are provided by <code>core/env</code>:</p>
+<pre><code>use core/env
+
+let args = get_args()        // array&lt;string&gt;, excluding the executable name
+</code></pre>
 <h3 id="built-in-types"><a class="header" href="#built-in-types">Built-in types</a></h3>
 <p><code>option&lt;T&gt;</code> represents a value that might be missing; <code>result&lt;T, E&gt;</code> represents a value that might be an error. Both are heavily used by the standard library:</p>
 <pre><code>let n: option&lt;int&gt; = "42".to_int()    // .some(42) or .none

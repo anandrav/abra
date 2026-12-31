@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "ayu";
-            window.path_to_searchindex_js = "searchindex-6c8a33a7.js";
+            window.path_to_searchindex_js = "searchindex-0111e921.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-caa4a953.js"></script>
@@ -1429,9 +1429,12 @@ use ard/term
 <h3 id="built-in-functions"><a class="header" href="#built-in-functions">Built-in functions</a></h3>
 <p>The prelude provides basic I/O and program control:</p>
 <pre><code>println("hello")             // print with newline (also: print, panic, assert)
-let args = get_args()        // command-line arguments as array&lt;string&gt;
 </code></pre>
-<p>Reading stdin is provided by <code>core/io</code>.</p>
+<p>Reading stdin is provided by <code>core/io</code>. Command-line arguments are provided by <code>core/env</code>:</p>
+<pre><code>use core/env
+
+let args = get_args()        // array&lt;string&gt;, excluding the executable name
+</code></pre>
 <h3 id="built-in-types-1"><a class="header" href="#built-in-types-1">Built-in types</a></h3>
 <p><code>option&lt;T&gt;</code> represents a value that might be missing; <code>result&lt;T, E&gt;</code> represents a value that might be an error. Both are heavily used by the standard library:</p>
 <pre><code>let n: option&lt;int&gt; = "42".to_int()    // .some(42) or .none
@@ -1956,7 +1959,7 @@ pub fn read(path: String) -&gt; Result&lt;String, FsError&gt; {
 <p>Abra searches the module directory, the source file’s directory, and the module search root. In each location it checks for the library directly and under <code>lib/</code>, <code>build/</code>, <code>target/&lt;profile&gt;/</code>, and <code>rust_project/target/&lt;profile&gt;/</code>. It also checks <code>target/&lt;profile&gt;/</code> in the nearest ancestor containing both <code>Cargo.toml</code> and a <code>target/</code> directory. The profile is <code>debug</code> or <code>release</code>, matching the running Abra executable.</p>
 <p>The runtime loads the discovered <code>cdylib</code> the first time your program calls one of its foreign functions.</p>
 <h2 id="host-functions"><a class="header" href="#host-functions">Host functions</a></h2>
-<p>There’s a related attribute, <code>#host</code>, for functions provided directly by the runtime that’s running your Abra program (rather than loaded from a <code>cdylib</code>). The prelude uses this for <code>get_args</code>. <code>print_string</code> and <code>eprint_string</code> are intrinsics that write directly to stdout and stderr, respectively. Stdin reading is provided by <code>core/io</code> through an ordinary <code>#foreign</code> call. Most users never need to write <code>#host</code> functions. They’re a hook for programs that embed the Abra VM as a library and want to expose their own callbacks.</p>
+<p>There’s a related attribute, <code>#host</code>, for functions provided directly by the runtime that’s running your Abra program (rather than loaded from a <code>cdylib</code>). <code>print_string</code> and <code>eprint_string</code> are intrinsics that write directly to stdout and stderr, respectively. Stdin reading and command-line arguments are provided by <code>core/io</code> and <code>core/env</code> through ordinary <code>#foreign</code> calls. Most users never need to write <code>#host</code> functions. They’re a hook for programs that embed the Abra VM as a library and want to expose their own callbacks.</p>
 
                     </main>
 
