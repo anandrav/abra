@@ -984,6 +984,7 @@ impl LoweringContext {
                     values.extend(self.lower_expr(field, func)?.iter().copied());
                 }
                 if let ExprKind::EnumVariant { tag, .. } = &expr.kind {
+                    // TODO: Enums should generally be unboxed rather than heap-allocated. Watch out for recursive enums though
                     // The first eight bytes identify the variant; its payload follows.
                     let tag = func
                         .builder
