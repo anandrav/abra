@@ -17,7 +17,8 @@ run_module_tests() {
   echo "running module tests"
   for f in module_tests/*.abra; do
     [ "$(basename "$f")" = "test_runner.abra" ] && continue
-    cargo run --quiet --bin abra -- --standard-modules modules "$f"
+    # TODO: remove the --vm option once all modules have been updated for native compilation
+    cargo run --quiet --bin abra -- --vm --standard-modules modules "$f"
   done
 }
 

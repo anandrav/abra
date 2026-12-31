@@ -3,8 +3,11 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 use abra_core::FileData;
 use abra_core::OsFileProvider;
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
-use std::process::exit;
+use std::process::{Command, exit};
+use utils::tempfile::TempFile;
 
 mod generated;
 use generated::*;
@@ -16,11 +19,12 @@ struct Args {
     import_dir: Option<String>,
     check: bool,
     assembly: bool,
-    native: bool,
+    build: bool,
     target: Option<String>,
     linker: Option<PathBuf>,
     output: Option<String>,
     debug_log: bool,
+    vm: bool,
     abra_program_args: Vec<String>,
 }
 
@@ -33,11 +37,12 @@ impl Args {
         let mut import_dir = None;
         let mut check = false;
         let mut assembly = false;
-        let mut native = false;
+        let mut build = false;
         let mut target = None;
         let mut linker = None;
         let mut output = None;
         let mut debug_log = false;
+        let mut vm = false;
         let mut abra_program_args = Vec::new();
         let mut parser = lexopt::Parser::from_env();
 
@@ -55,8 +60,8 @@ impl Args {
                 Short('a') | Long("assembly") => {
                     assembly = true;
                 }
-                Short('n') | Long("native") => {
-                    native = true;
+                Short('b') | Long("build") => {
+                    build = true;
                 }
                 Long("target") => {
                     target = Some(parser.value()?.parse()?);
@@ -69,6 +74,9 @@ impl Args {
                 }
                 Long("debug-log") => {
                     debug_log = true;
+                }
+                Long("vm") => {
+                    vm = true;
                 }
                 Short('h') | Long("help") => {
                     print_help();
@@ -87,8 +95,8 @@ impl Args {
         }
 
         if target.is_some() || linker.is_some() {
-            if !native {
-                return Err("--target and --linker require --native".into());
+            if !build {
+                return Err("--target and --linker require --build".into());
             }
             if check || assembly {
                 return Err(
@@ -108,11 +116,12 @@ impl Args {
             import_dir,
             check,
             assembly,
-            native,
+            build,
             target,
             linker,
             output,
             debug_log,
+            vm,
             abra_program_args,
         })
     }
@@ -147,11 +156,13 @@ fn print_help() {
 {title}{bold}Additional options:{reset}
     {cyan}--standard-modules <DIRECTORY>{reset}     Override the default standard modules directory
     {cyan}-a, --assembly{reset}                     Print the assembly for the Abra program
-    {cyan}-n, --native{reset}                       Compile the program to a native executable
-    {cyan}--target <TRIPLE>{reset}                  Native target triple (defaults to host; requires --native)
-    {cyan}--linker <PATH>{reset}                    Override the native linker (requires --native)
+    {cyan}-b, --build{reset}                        Compile the program to an executable
     {cyan}-o, --output{reset}                       Specify output file for native executable
-    {cyan}--debug-log{reset}                        Enable internal debug logging (debug builds only)"
+    {cyan}--target <TRIPLE>{reset}                  Target triple (when using --build)
+    {cyan}--linker <PATH>{reset}                    Override the linker (when using --build)
+
+    {cyan}--debug-log{reset}                        Enable internal debug logging (debug builds only)
+    {cyan}--vm{reset}                               Compile-then-run using the bytecode virtual machine"
     );
 }
 
@@ -228,22 +239,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    if args.native {
-        let output_file = match args.output {
-            Some(s) => PathBuf::new().join(s),
-            None => PathBuf::new().join(main_file_name).with_extension(""),
-        };
-        let options = abra_core::NativeOptions {
-            target: args.target,
-            linker: args.linker,
-        };
-        match abra_core::compile_to_native_with_options(
-            main_file_name,
-            file_provider,
-            &output_file,
-            &options,
-        ) {
-            Ok(_) => return Ok(()),
+    if args.vm {
+        match abra_core::compile_bytecode(main_file_name, file_provider) {
+            Ok(program) => {
+                let mut runtime = abra_core::vm::Runtime::new(program);
+                loop {
+                    let status = runtime.run_n_steps(100);
+                    if let Some(code) = status.is_done() {
+                        if code == 0 {
+                            return Ok(());
+                        } else {
+                            exit(code as i32);
+                        }
+                    }
+                    if let Some(error) = status.error() {
+                        eprint!("{error}");
+                        exit(1);
+                    }
+                    // handle pending host functions
+                    for thread in runtime.iter_threads_mut() {
+                        if let Some(pending_host_func) = thread.get_pending_host_func() {
+                            let host_func_args: HostFunctionArgs =
+                                HostFunctionArgs::from_vm(&mut *thread, pending_host_func);
+                            match host_func_args {
+                                HostFunctionArgs::GetArgs => {
+                                    HostFunctionRet::GetArgs(args.abra_program_args.clone())
+                                        .into_vm(&mut *thread);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             Err(err) => {
                 err.emit();
                 exit(1);
@@ -251,40 +278,51 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    match abra_core::compile_bytecode(main_file_name, file_provider) {
-        Ok(program) => {
-            let mut runtime = abra_core::vm::Runtime::new(program);
-            loop {
-                let status = runtime.run_n_steps(100);
-                if let Some(code) = status.is_done() {
-                    if code == 0 {
-                        return Ok(());
-                    } else {
-                        exit(code as i32);
-                    }
-                }
-                if let Some(error) = status.error() {
-                    eprint!("{error}");
-                    exit(1);
-                }
-                // handle pending host functions
-                for thread in runtime.iter_threads_mut() {
-                    if let Some(pending_host_func) = thread.get_pending_host_func() {
-                        let host_func_args: HostFunctionArgs =
-                            HostFunctionArgs::from_vm(&mut *thread, pending_host_func);
-                        match host_func_args {
-                            HostFunctionArgs::GetArgs => {
-                                HostFunctionRet::GetArgs(args.abra_program_args.clone())
-                                    .into_vm(&mut *thread);
-                            }
-                        }
-                    }
-                }
-            }
+    // compile to native
+    let output_file = if args.build {
+        match args.output {
+            Some(s) => PathBuf::new().join(s),
+            None => PathBuf::new().join(main_file_name).with_extension(""),
         }
+    } else {
+        let tempfile = TempFile::new();
+        let path = tempfile.path.clone();
+        // TODO: we're just leaking lots of files in temp
+        std::mem::forget(tempfile);
+        path
+    };
+    let options = abra_core::NativeOptions {
+        target: args.target,
+        linker: args.linker,
+    };
+    match abra_core::compile_to_native_with_options(
+        main_file_name,
+        file_provider,
+        &output_file,
+        &options,
+    ) {
+        Ok(_) => {}
         Err(err) => {
             err.emit();
             exit(1);
         }
     }
+
+    if !args.build {
+        let mut command = Command::new(&output_file);
+        command.args(&args.abra_program_args);
+
+        #[cfg(unix)]
+        {
+            return Err(command.exec().into());
+        }
+
+        #[cfg(not(unix))]
+        {
+            let status = command.status()?;
+            exit(status.code().unwrap_or(1));
+        }
+    }
+
+    Ok(())
 }

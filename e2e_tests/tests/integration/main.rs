@@ -46,9 +46,10 @@ use utils::tempfile::TempFile;
 #[test]
 fn test_ffi() {
     command!("cargo build --package abra_module_test_ffi").unwrap();
-    let output =
-        command!("cargo run --package abra_cli --bin abra -- --standard-modules modules ffi.abra")
-            .unwrap();
+    let output = command!(
+        "cargo run --package abra_cli --bin abra -- --vm --standard-modules modules ffi.abra"
+    )
+    .unwrap();
 
     let stdout_str = String::from_utf8_lossy(&output.stdout);
     println!("{stdout_str}");
@@ -82,7 +83,7 @@ fn test_ffi_native() {
     let tempfile = TempFile::new();
     let tempfile_name = tempfile.path.to_str().unwrap();
     let cmd = format!(
-        "cargo run --package abra_cli --bin abra -- --native -o {} --standard-modules modules ffi_native.abra",
+        "cargo run --package abra_cli --bin abra -- --build -o {} --standard-modules modules ffi_native.abra",
         tempfile_name
     );
     let result = command!(cmd).unwrap();
