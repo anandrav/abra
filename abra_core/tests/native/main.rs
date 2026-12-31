@@ -1114,6 +1114,21 @@ fn add(x, y) {
 }
 
 #[test]
+fn functions_argument_evaluation_order() {
+    let src = r#"
+println(twice(touch('a', 3)))
+println(first(touch('b', 7), touch('c', 9)))
+println(nested(touch('d', 5)))
+
+fn twice(x: int) -> int { x + x }
+fn first(x: int, unused: int) -> int { x }
+fn nested(x: int) -> int { twice(x) }
+fn touch(label: string, value: int) -> int { print(label); value }
+"#;
+    expect_output(src, "a6\nbc7\nd10\n");
+}
+
+#[test]
 fn functions_polymorphic_parameters_and_returns() {
     let src = r#"
 let flag = identity(true)
@@ -1146,6 +1161,18 @@ fn recurse(done: bool) -> int {
 }
 "#;
     expect_exit_code(src, 7);
+}
+
+#[test]
+fn functions_mutually_recursive() {
+    let src = r#"
+println(even(20))
+println(even(21))
+
+fn even(n: int) -> bool { if n == 0 { true } else { odd(n - 1) } }
+fn odd(n: int) -> bool { if n == 0 { false } else { even(n - 1) } }
+"#;
+    expect_output(src, "true\nfalse\n");
 }
 
 #[test]

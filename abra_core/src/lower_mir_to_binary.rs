@@ -5,9 +5,11 @@ use crate::mir::{Expr, ExprKind, Function, MirContext, PatKind, Stmt, StmtKind};
 use crate::parse::PrefixOp;
 use crate::statics::typecheck::{Monotype, Nominal};
 use cranelift::prelude::*;
+use cranelift_codegen::inline::{Inline, InlineCommand};
 use cranelift_codegen::ir;
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module};
 use cranelift_object::{ObjectBuilder, ObjectModule};
+use std::borrow::Cow;
 use std::ffi::OsString;
 use std::fs;
 use std::ops::{ControlFlow, Range};
@@ -16,7 +18,7 @@ use std::process::Command;
 #[cfg(feature = "ffi")]
 use target_lexicon::OperatingSystem;
 use target_lexicon::{Endianness, PointerWidth, Triple};
-use utils::hash::HashMap;
+use utils::hash::{HashMap, HashSet};
 use utils::tempfile::TempFile;
 
 // General bookkeeping when lowering the entire program
@@ -38,6 +40,64 @@ struct FunctionDeclaration {
     // One Abra parameter can become several Cranelift parameters; these ranges group them under its name.
     parameter_ranges: Vec<Range<usize>>,
     returns_never: bool,
+}
+
+struct SmallFunctionInliner<'a> {
+    functions: &'a HashMap<FuncId, &'a ir::Function>,
+    remaining_instructions: usize,
+}
+
+impl Inline for SmallFunctionInliner<'_> {
+    fn inline(
+        &mut self,
+        caller: &ir::Function,
+        _inst: ir::Inst,
+        _opcode: ir::Opcode,
+        callee: ir::FuncRef,
+        _args: &[Value],
+    ) -> InlineCommand<'_> {
+        let ir::ExternalName::User(name_ref) = caller.dfg.ext_funcs[callee].name else {
+            return InlineCommand::KeepCall;
+        };
+        let name = &caller.params.user_named_funcs()[name_ref];
+        if name.namespace != 0 {
+            return InlineCommand::KeepCall;
+        }
+        let Some(&body) = self.functions.get(&FuncId::from_u32(name.index)) else {
+            return InlineCommand::KeepCall;
+        };
+        let size = body.dfg.num_insts();
+        if size > self.remaining_instructions {
+            return InlineCommand::KeepCall;
+        }
+        self.remaining_instructions -= size;
+        InlineCommand::Inline {
+            callee: Cow::Borrowed(body),
+            visit_callee: true,
+        }
+    }
+}
+
+fn is_recursive(start: FuncId, functions: &HashMap<FuncId, ir::Function>) -> bool {
+    let mut pending = vec![start];
+    let mut visited = HashSet::default();
+    while let Some(id) = pending.pop() {
+        if !visited.insert(id) {
+            continue;
+        }
+        let Some(body) = functions.get(&id) else { continue };
+        for (_, name) in body.params.user_named_funcs() {
+            // Module namespace 0 contains functions; namespace 1 contains data.
+            if name.namespace == 0 {
+                let callee = FuncId::from_u32(name.index);
+                if callee == start {
+                    return true;
+                }
+                pending.push(callee);
+            }
+        }
+    }
+    false
 }
 
 enum CallTarget {
@@ -594,6 +654,7 @@ impl LoweringContext {
             });
         }
 
+        let mut functions = HashMap::default();
         for (index, (func, signature)) in mir_program
             .funcs
             .iter()
@@ -601,7 +662,29 @@ impl LoweringContext {
             .zip(function_signatures)
             .enumerate()
         {
-            self.lower_function(func, index, signature);
+            let body = self.lower_function(func, index, signature);
+            functions.insert(self.function_declarations[index].func_id, body);
+        }
+
+        // Keep original bodies so expansion is independent of compilation order.
+        let inline_functions = functions
+            .iter()
+            .filter(|(id, body)| body.dfg.num_insts() <= 32 && !is_recursive(**id, &functions))
+            .map(|(&id, body)| (id, body))
+            .collect();
+        let mut context = self.module.make_context();
+        for declaration in &self.function_declarations {
+            context.func = functions[&declaration.func_id].clone();
+            context
+                .inline(SmallFunctionInliner {
+                    functions: &inline_functions,
+                    remaining_instructions: 256,
+                })
+                .unwrap();
+            self.module
+                .define_function(declaration.func_id, &mut context)
+                .unwrap();
+            self.module.clear_context(&mut context);
         }
 
         self.function_declarations.last().unwrap().func_id
@@ -623,7 +706,12 @@ impl LoweringContext {
         }
     }
 
-    fn lower_function(&mut self, func: &Function, function_index: usize, signature: Signature) {
+    fn lower_function(
+        &mut self,
+        func: &Function,
+        function_index: usize,
+        signature: Signature,
+    ) -> ir::Function {
         let config = self.module.target_config();
         let mut func_context = self.module.make_context();
         func_context.func.signature = signature;
@@ -676,10 +764,7 @@ impl LoweringContext {
         function_context.builder.seal_block(entry_block);
         function_context.builder.finalize(config);
 
-        let declaration = self.function_declarations[function_index].func_id;
-        self.module
-            .define_function(declaration, &mut func_context)
-            .unwrap(); // TODO: don't unwrap
+        func_context.func
     }
 
     fn check_runtime_error(
