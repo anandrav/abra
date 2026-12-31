@@ -102,7 +102,7 @@ pub fn compile_to_native(
     main_file_name: &str,
     file_provider: Box<dyn FileProvider>,
     output_file: &PathBuf,
-    release: bool,
+    _release: bool,
 ) -> Result<(), ErrorSummary> {
     compile_to_native_with_options(
         main_file_name,
