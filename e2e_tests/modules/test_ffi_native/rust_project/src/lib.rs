@@ -40,7 +40,7 @@ pub mod ffi {
             pub i: AbraInt,
             pub b: bool,
             pub v: (),
-            pub s: String,
+            pub s: AbraString,
         }
         #[allow(dead_code)]
         pub enum MyEnum {

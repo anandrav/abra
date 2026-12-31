@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "abra_abi",
     "abra_cli",
     "abra_core",
     "abra_lsp",
@@ -15,7 +16,9 @@ members = [
 ]
 
 [workspace.dependencies]
+abra_abi = { path = "abra_abi" }
 abra_core = { path = "abra_core" }
+abra_runtime = { path = "abra_runtime" }
 utils = { path = "utils" }
 
 [profile.release]

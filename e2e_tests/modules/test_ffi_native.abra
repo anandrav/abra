@@ -12,7 +12,7 @@ fn pass_void(v: void) -> void
 
 // #foreign
 // fn pass_string(s: string) -> string
-//
+
 // #foreign
 // fn pass_struct(s: MyStruct) -> MyStruct
 //

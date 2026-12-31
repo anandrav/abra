@@ -12,12 +12,13 @@ use cranelift_object::{ObjectBuilder, ObjectModule};
 use std::borrow::Cow;
 use std::ffi::OsString;
 use std::fs;
+use std::io;
 use std::ops::{ControlFlow, Range};
 use std::path::PathBuf;
 use std::process::Command;
 #[cfg(feature = "ffi")]
 use target_lexicon::OperatingSystem;
-use target_lexicon::{Endianness, PointerWidth, Triple};
+use target_lexicon::{Endianness, Environment, PointerWidth, Triple};
 use utils::hash::{HashMap, HashSet};
 use utils::tempfile::TempFile;
 
@@ -558,59 +559,125 @@ pub(crate) fn lower(
     let object = TempFile::new();
     fs::write(&object.path, object_contents)?;
 
-    // hacky but compiling abra_runtime/src/lib.rs using rustc to an object file and then statically linking that w/ the binary
-    // TODO: pre-compile the runtime. Maybe use a shared-object for it?
-    let runtime_dir = tempfile::tempdir()?;
-    let runtime_source = runtime_dir.path().join("abra_runtime.rs");
-    // Cranelift supplies main; rustc links the runtime and its Rust dependencies.
-    fs::write(
-        &runtime_source,
-        concat!(
-            "#![no_main]\n",
-            include_str!("../../abra_runtime/src/lib.rs")
-        ),
-    )?;
-    let mut rustc = Command::new("rustc");
-    rustc
-        .arg("--edition=2024")
-        .arg("--target")
-        .arg(target.to_string())
-        .arg("-C")
-        .arg("opt-level=3")
-        .arg("-C")
-        .arg("panic=abort")
-        .arg("-C")
-        .arg(format!("link-arg={}", object.path.display()))
-        .arg(&runtime_source)
-        .arg("-o")
-        .arg(output_path);
-    if let Some(linker) = &options.linker {
-        let mut argument = OsString::from("linker=");
-        argument.push(linker);
-        rustc.arg("-C").arg(argument);
+    // The object already defines main. Link it directly against the Cargo-built
+    // runtime and the system libraries required by Rust's standard library.
+    let (runtime, native_libs) = build_runtime(&target)?;
+    let mut linker = native_linker(&target, options);
+    linker.arg(&object.path).arg(runtime);
+    if target.environment == Environment::Msvc {
+        let mut output = OsString::from("/OUT:");
+        output.push(output_path);
+        linker.arg("/NOLOGO").arg("/SUBSYSTEM:CONSOLE").arg(output);
+    } else {
+        linker.arg("-o").arg(output_path);
     }
     #[cfg(feature = "ffi")]
     for lib in &ctx.mir_context.ffi_libs {
         let path = fs::canonicalize(&lib.lib_name)?;
-        rustc.arg("-C").arg(format!("link-arg={}", path.display()));
+        linker.arg(&path);
         if target.operating_system != OperatingSystem::Windows {
-            rustc.arg("-C").arg(format!(
-                "link-arg=-Wl,-rpath,{}",
-                path.parent().unwrap().display()
-            ));
+            linker
+                .arg("-Xlinker")
+                .arg("-rpath")
+                .arg("-Xlinker")
+                .arg(path.parent().unwrap());
         }
     }
-    let output = rustc.output().map_err(|error| {
-        std::io::Error::new(error.kind(), format!("Could not run rustc: {error}"))
+    run_command(linker.args(native_libs))?;
+    Ok(())
+}
+
+fn build_runtime(target: &Triple) -> io::Result<(PathBuf, Vec<String>)> {
+    let runtime_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../abra_runtime");
+    // A separate target directory avoids contending with an invoking Cargo build.
+    let target_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target/abra-native");
+    // TODO: there should be a helper and utils that makes this look way cleaner. This looks disgusting
+    /*
+     * https://doc.rust-lang.org/reference/linkage.html#link-staticlib
+     *
+     * "`--crate-type=staticlib`, `#![crate_type = "staticlib"]` - A static system
+     * library will be produced. This is different from other library outputs in
+     * that the compiler will never attempt to link to staticlib outputs. The
+     * purpose of this output type is to create a static library containing all of
+     * the local crate's code along with all upstream dependencies. This output
+     * type will create `*.a` files on Linux, macOS and Windows (MinGW), and `*.lib`
+     * files on Windows (MSVC). This format is recommended for use in situations
+     * such as linking Rust code into an existing non-Rust application because it
+     * will not have dynamic dependencies on other Rust code.
+     *
+     * Note that any dynamic dependencies that the static library may have (such
+     * as dependencies on system libraries, or dependencies on Rust libraries that
+     * are compiled as dynamic libraries) will have to be specified manually when
+     * linking that static library from somewhere. The `--print=native-static-libs`
+     * flag may help with this.
+     *
+     * Note that, because the resulting static library contains the code of all
+     * the dependencies, including the standard library, and also exports all
+     * public symbols of them, linking the static library into an executable or
+     * shared library may need special care. In case of a shared library the list
+     * of exported symbols will have to be limited via e.g. a linker or symbol
+     * version script, exported symbols list (macOS), or module definition file
+     * (Windows). Additionally, unused sections can be removed to remove all code
+     * of dependencies that is not actually used (e.g. `--gc-sections` or
+     * `-dead_strip` for macOS)."
+     */
+    let diagnostics = run_command(
+        Command::new("cargo")
+            .current_dir(runtime_dir)
+            .args(["rustc", "--lib", "--release", "--color=never"])
+            .args(["--target", &target.to_string()])
+            .arg("--target-dir")
+            .arg(&target_dir)
+            .args(["--", "--print=native-static-libs"]),
+    )?;
+    let native_libs = diagnostics
+        .lines()
+        .find_map(|line| line.strip_prefix("note: native-static-libs:"))
+        .ok_or_else(|| io::Error::other("rustc did not report the runtime's native libraries"))?
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect();
+    let library_name = if target.environment == Environment::Msvc {
+        "abra_runtime.lib"
+    } else {
+        "libabra_runtime.a"
+    };
+    let release_dir = target_dir.join(target.to_string()).join("release");
+    Ok((release_dir.join(library_name), native_libs))
+}
+
+fn native_linker(target: &Triple, options: &crate::NativeOptions) -> Command {
+    if let Some(linker) = &options.linker {
+        return Command::new(linker);
+    }
+    if target.environment != Environment::Msvc {
+        return Command::new("cc");
+    }
+    #[cfg(windows)]
+    if let Some(tool) = find_msvc_tools::find_tool(&target.to_string(), "link.exe") {
+        return tool.to_command();
+    }
+    Command::new("link.exe")
+}
+
+// TODO: we should be using utils crate for running commands and returning/outputting errors on failure or panicking on failure.
+fn run_command(command: &mut Command) -> io::Result<String> {
+    let output = command.output().map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!("{:?}: {error}", command.get_program()),
+        )
     })?;
     if !output.status.success() {
-        return Err(std::io::Error::other(format!(
-            "native compilation for target '{target}' failed ({}): {}",
+        return Err(io::Error::other(format!(
+            "{:?} failed ({}): {}{}",
+            command.get_program(),
             output.status,
-            String::from_utf8_lossy(&output.stderr).trim(),
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
         )));
     }
-    Ok(())
+    Ok(String::from_utf8_lossy(&output.stderr).into_owned())
 }
 
 impl LoweringContext {

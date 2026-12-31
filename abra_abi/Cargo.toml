@@ -1,0 +1,8 @@
+[package]
+name = "abra_abi"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+
+[lib]

@@ -93,7 +93,7 @@ pub fn compile_bytecode_with_host_funcs(
 pub struct NativeOptions {
     /// Target triple; defaults to the platform running the compiler.
     pub target: Option<String>,
-    /// Linker executable to use instead of rustc's default for the target.
+    /// Linker executable; defaults to cc, or the Visual Studio linker for MSVC.
     pub linker: Option<PathBuf>,
 }
 

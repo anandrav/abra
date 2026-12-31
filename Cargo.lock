@@ -3,6 +3,10 @@
 version = 4
 
 [[package]]
+name = "abra_abi"
+version = "0.0.0"
+
+[[package]]
 name = "abra_cli"
 version = "0.0.0"
 dependencies = [
@@ -15,19 +19,20 @@ dependencies = [
 name = "abra_core"
 version = "0.0.0"
 dependencies = [
+ "abra_abi",
  "codespan-reporting",
  "cranelift",
  "cranelift-codegen",
  "cranelift-module",
  "cranelift-object",
  "disjoint-sets",
+ "find-msvc-tools",
  "heck",
  "libloading",
  "rayon",
  "strum",
  "strum_macros",
  "target-lexicon",
- "tempfile",
  "utils",
 ]
 
@@ -91,6 +96,9 @@ dependencies = [
 [[package]]
 name = "abra_runtime"
 version = "0.0.0"
+dependencies = [
+ "abra_abi",
+]
 
 [[package]]
 name = "aho-corasick"

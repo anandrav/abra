@@ -7,18 +7,7 @@ use std::cmp::Ordering;
 use std::io::{self, Write};
 use std::{mem, ptr, slice};
 
-#[repr(C)]
-pub struct AbraString {
-    len: u64,
-    // this is a header for an immutable string, so UTF-8 content goes after the 'len' field
-}
-
-#[repr(C)]
-pub struct AbraArray {
-    len: usize,
-    // Popped slots stay allocated so generated code can read the removed element.
-    data: Vec<u64>,
-}
+use abra_abi::{AbraArray, AbraString};
 
 fn fail(message: &str) -> ! {
     eprintln!("{message}");

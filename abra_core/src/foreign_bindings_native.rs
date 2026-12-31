@@ -7,7 +7,7 @@
 use crate::{
     FileAst, FileData, ItemKind, MockFileProvider,
     ast::{TypeDefKind, TypeKind},
-    bindings_common::{name_of_ty, run_formatter},
+    bindings_common::run_formatter,
     parse,
 };
 use core::str;
@@ -18,7 +18,11 @@ use std::{
 };
 use utils::swrite;
 
-use crate::ast::{EnumDef, StructDef};
+// TODO: why do these live in two different places, seems kinda disorganized...?
+pub use crate::vm::{AbraFloat, AbraInt};
+pub use abra_abi::*;
+
+use crate::ast::{EnumDef, StructDef, Type};
 use crate::bindings_common::name_of_variant_data_ty;
 use crate::statics::StaticsContext;
 use std::env::current_dir;
@@ -430,4 +434,48 @@ pub enum {} {{
     // output.push('}');
     // output.push('}');
     // output.push('}');
+}
+
+pub(crate) fn name_of_ty(ty: &Rc<Type>) -> String {
+    match &*ty.kind {
+        TypeKind::Bool => "bool".to_string(),
+        TypeKind::Float => "f64".to_string(),
+        TypeKind::Int => "AbraInt".to_string(),
+        TypeKind::Str => "AbraString".to_string(),
+        TypeKind::Void => "()".to_string(),
+        TypeKind::Tuple(elems) => {
+            let mut s = "(".to_string();
+            for elem in elems {
+                s.push_str(&crate::bindings_common::name_of_ty(elem));
+                s.push(',');
+            }
+            s.push(')');
+            s
+        }
+        TypeKind::NamedWithParams {
+            package: _,
+            name: ident,
+            params,
+        } => {
+            let mut s = ident.v.clone();
+            if s == "option" {
+                s = "Option".into();
+            } else if s == "array" {
+                s = "Vec".into();
+            } else if s == "result" {
+                s = "Result".into();
+            }
+            s.push('<');
+            for param in params {
+                s.push_str(&crate::bindings_common::name_of_ty(param));
+                s.push(',');
+            }
+            s.push('>');
+            s
+        }
+        // TODO: maybe panic or something better than outputting junk to find in the generated output?
+        TypeKind::Wildcard => "WildcardNotSupported".into(),
+        TypeKind::Function(..) => "FunctionNotSupported".into(),
+        TypeKind::Poly(..) => "PolyNotSupported".into(),
+    }
 }

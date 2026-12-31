@@ -7,3 +7,6 @@ publish = false
 
 [lib]
 crate-type = ["staticlib"]
+
+[dependencies]
+abra_abi = { workspace = true }
