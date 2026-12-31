@@ -22,6 +22,7 @@ name = "abra_core"
 version = "0.0.0"
 dependencies = [
  "abra_abi",
+ "abra_runtime",
  "codespan-reporting",
  "cranelift",
  "cranelift-codegen",

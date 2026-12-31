@@ -6,7 +6,7 @@ license = "MPL-2.0"
 publish = false
 
 [lib]
-crate-type = ["staticlib"]
+crate-type = ["rlib", "staticlib"]
 
 [dependencies]
 abra_abi = { workspace = true }

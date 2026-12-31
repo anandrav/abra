@@ -170,7 +170,7 @@ unsafe fn string_bytes<'a>(string: *const AbraString) -> &'a [u8] {
     unsafe { slice::from_raw_parts(string.add(1).cast::<u8>(), (*string).len as usize) }
 }
 
-fn string_from_bytes(bytes: &[u8]) -> *mut AbraString {
+pub fn string_from_bytes(bytes: &[u8]) -> *mut AbraString {
     let string = alloc_string(bytes.len());
     unsafe {
         ptr::copy_nonoverlapping(bytes.as_ptr(), string.add(1).cast::<u8>(), bytes.len());

@@ -20,7 +20,7 @@ pub fn pass_void(v: ()) {
     v
 }
 
-pub fn pass_string(s: AbraString) -> AbraString {
+pub fn pass_string(s: String) -> String {
     s
 }
 

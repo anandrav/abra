@@ -27,6 +27,21 @@ use crate::bindings_common::name_of_variant_data_ty;
 use crate::statics::StaticsContext;
 use std::env::current_dir;
 
+pub unsafe fn convert_in_string(s: *const AbraString) -> String {
+    unsafe {
+        let len = usize::try_from((*s).len).unwrap();
+
+        let bytes = std::slice::from_raw_parts(s.add(1).cast::<u8>(), len);
+
+        std::str::from_utf8(bytes).unwrap().to_owned()
+    }
+}
+
+pub unsafe fn convert_out_string(s: String) -> *const AbraString {
+    // TODO: in the future, this will have to use a runtime context so it can get garbage collected.
+    unsafe { abra_runtime::string_from_bytes(s.as_bytes()) }
+}
+
 pub fn generate_bindings_for_crate() {
     let current_dir = current_dir().unwrap();
     let mut package_dir = current_dir.clone();
@@ -178,6 +193,13 @@ fn add_items_from_ast(ast: Rc<FileAst>, output: &mut String) -> usize {
                         //                         );
                     }
                 }
+
+                let conversion_out_func = conversion_out_func(out_ty);
+
+                if conversion_out_func.is_some() {
+                    swrite!(output, "let out = ");
+                }
+
                 // call the user's implementation
                 let _out_ty_name = name_of_ty(out_ty);
                 // if matches!(&*out_ty.kind, TypeKind::Void) {
@@ -191,10 +213,19 @@ fn add_items_from_ast(ast: Rc<FileAst>, output: &mut String) -> usize {
                     if matches!(&*typ.kind, TypeKind::Void) {
                         output.push_str("(),");
                     } else {
-                        swrite!(output, "{},", arg.name.v);
+                        if let Some(conversion_func) = conversion_in_func(typ) {
+                            swrite!(output, "{}({}),", conversion_func, arg.name.v);
+                        } else {
+                            swrite!(output, "{},", arg.name.v);
+                        }
                     }
                 }
                 output.push(')');
+
+                if let Some(conversion_out) = conversion_out_func {
+                    swrite!(output, ";\n {}(out)", conversion_out);
+                }
+
                 // push return value
                 if *out_ty.kind != TypeKind::Void {
                     // output.push_str("ret.to_vm_unsafe(_vm);");
@@ -441,7 +472,7 @@ pub(crate) fn name_of_ty(ty: &Rc<Type>) -> String {
         TypeKind::Bool => "bool".to_string(),
         TypeKind::Float => "f64".to_string(),
         TypeKind::Int => "AbraInt".to_string(),
-        TypeKind::Str => "AbraString".to_string(),
+        TypeKind::Str => "*const AbraString".to_string(),
         TypeKind::Void => "()".to_string(),
         TypeKind::Tuple(elems) => {
             let mut s = "(".to_string();
@@ -478,4 +509,90 @@ pub(crate) fn name_of_ty(ty: &Rc<Type>) -> String {
         TypeKind::Function(..) => "FunctionNotSupported".into(),
         TypeKind::Poly(..) => "PolyNotSupported".into(),
     }
+}
+
+pub(crate) fn conversion_in_func(ty: &Rc<Type>) -> Option<&str> {
+    Some(match &*ty.kind {
+        TypeKind::Bool | TypeKind::Float | TypeKind::Int | TypeKind::Void => return None,
+        TypeKind::Str => "convert_in_string",
+        TypeKind::Tuple(elems) => {
+            unimplemented!()
+            // let mut s = "(".to_string();
+            // for elem in elems {
+            //     s.push_str(&crate::bindings_common::name_of_ty(elem));
+            //     s.push(',');
+            // }
+            // s.push(')');
+            // s
+        }
+        TypeKind::NamedWithParams {
+            package: _,
+            name: ident,
+            params,
+        } => {
+            unimplemented!()
+            // let mut s = ident.v.clone();
+            // if s == "option" {
+            //     s = "Option".into();
+            // } else if s == "array" {
+            //     s = "Vec".into();
+            // } else if s == "result" {
+            //     s = "Result".into();
+            // }
+            // s.push('<');
+            // for param in params {
+            //     s.push_str(&crate::bindings_common::name_of_ty(param));
+            //     s.push(',');
+            // }
+            // s.push('>');
+            // s
+        }
+        // TODO: maybe panic or something better than outputting junk to find in the generated output?
+        TypeKind::Wildcard => "WildcardNotSupported".into(),
+        TypeKind::Function(..) => "FunctionNotSupported".into(),
+        TypeKind::Poly(..) => "PolyNotSupported".into(),
+    })
+}
+
+pub(crate) fn conversion_out_func(ty: &Rc<Type>) -> Option<&str> {
+    Some(match &*ty.kind {
+        TypeKind::Bool | TypeKind::Float | TypeKind::Int | TypeKind::Void => return None,
+        TypeKind::Str => "convert_out_string",
+        TypeKind::Tuple(elems) => {
+            unimplemented!()
+            // let mut s = "(".to_string();
+            // for elem in elems {
+            //     s.push_str(&crate::bindings_common::name_of_ty(elem));
+            //     s.push(',');
+            // }
+            // s.push(')');
+            // s
+        }
+        TypeKind::NamedWithParams {
+            package: _,
+            name: ident,
+            params,
+        } => {
+            unimplemented!()
+            // let mut s = ident.v.clone();
+            // if s == "option" {
+            //     s = "Option".into();
+            // } else if s == "array" {
+            //     s = "Vec".into();
+            // } else if s == "result" {
+            //     s = "Result".into();
+            // }
+            // s.push('<');
+            // for param in params {
+            //     s.push_str(&crate::bindings_common::name_of_ty(param));
+            //     s.push(',');
+            // }
+            // s.push('>');
+            // s
+        }
+        // TODO: maybe panic or something better than outputting junk to find in the generated output?
+        TypeKind::Wildcard => "WildcardNotSupported".into(),
+        TypeKind::Function(..) => "FunctionNotSupported".into(),
+        TypeKind::Poly(..) => "PolyNotSupported".into(),
+    })
 }

@@ -16,6 +16,7 @@ ffi = ["libloading"]
 
 [dependencies]
 abra_abi = {  workspace = true }
+abra_runtime = { workspace = true }
 codespan-reporting = "0.13.1" # TODO: implement your own, with better support for color in UI's that aren't terminals. Also, codespan-reporting is almost 200kb
 disjoint-sets = "0.4.2" # TODO: implement your own disjoint sets
 heck = "0.5.0"

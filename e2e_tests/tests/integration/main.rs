@@ -100,6 +100,7 @@ fn test_ffi_native() {
         r#"35
 false
 nil
+mystring
 "# //         r#"35
            // false
            // nil
