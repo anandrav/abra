@@ -688,18 +688,24 @@ impl LoweringContext {
             .unwrap(); // TODO: don't unwrap
     }
 
-    fn check_integer_overflow(&mut self, overflow: Value, func: &mut FunctionContext) {
-        let overflow_block = func.builder.create_block();
+    fn check_runtime_error(
+        &mut self,
+        condition: Value,
+        handler: FuncId,
+        args: &[Value],
+        func: &mut FunctionContext,
+    ) {
+        let error_block = func.builder.create_block();
         let continue_block = func.builder.create_block();
-        func.builder.set_cold_block(overflow_block);
+        func.builder.set_cold_block(error_block);
         func.builder
             .ins()
-            .brif(overflow, overflow_block, &[], continue_block, &[]);
+            .brif(condition, error_block, &[], continue_block, &[]);
 
-        func.builder.switch_to_block(overflow_block);
-        func.builder.seal_block(overflow_block);
-        let callee = func.function_ref(self.intrinsic_funcs.integer_overflow, &mut self.module);
-        func.builder.ins().call(callee, &[]);
+        func.builder.switch_to_block(error_block);
+        func.builder.seal_block(error_block);
+        let callee = func.function_ref(handler, &mut self.module);
+        func.builder.ins().call(callee, args);
         func.builder.ins().trap(ir::TrapCode::unwrap_user(1));
 
         func.builder.switch_to_block(continue_block);
@@ -1067,7 +1073,12 @@ impl LoweringContext {
                         }
                         _ => unreachable!(),
                     };
-                    self.check_integer_overflow(overflow, func);
+                    self.check_runtime_error(
+                        overflow,
+                        self.intrinsic_funcs.integer_overflow,
+                        &[],
+                        func,
+                    );
                     Some(value)
                 }
                 IntrinsicOperation::BitXor
@@ -1097,6 +1108,33 @@ impl LoweringContext {
                 IntrinsicOperation::FloatFromInt => {
                     let value = self.lower_expr(&args[0], func)?.single();
                     Some(func.builder.ins().fcvt_from_sint(types::F64, value))
+                }
+                IntrinsicOperation::DivideInt | IntrinsicOperation::DivideFloat => {
+                    let left = self.lower_expr(&args[0], func)?.single();
+                    let right = self.lower_expr(&args[1], func)?.single();
+                    let is_int = matches!(op, IntrinsicOperation::DivideInt);
+                    let invalid = if is_int {
+                        let zero = func.builder.ins().icmp_imm_s(IntCC::Equal, right, 0);
+                        let min = func.builder.ins().icmp_imm_s(IntCC::Equal, left, i64::MIN);
+                        let negative_one = func.builder.ins().icmp_imm_s(IntCC::Equal, right, -1);
+                        let overflow = func.builder.ins().band(min, negative_one);
+                        func.builder.ins().bor(zero, overflow)
+                    } else {
+                        let zero = func.builder.ins().f64const(0.0);
+                        func.builder.ins().fcmp(FloatCC::Equal, right, zero)
+                    };
+                    // Reuse the runtime's diagnostics only on the error path.
+                    let id = if is_int {
+                        self.intrinsic_funcs.divide_int
+                    } else {
+                        self.intrinsic_funcs.divide_float
+                    };
+                    self.check_runtime_error(invalid, id, &[left, right], func);
+                    Some(if is_int {
+                        func.builder.ins().sdiv(left, right)
+                    } else {
+                        func.builder.ins().fdiv(left, right)
+                    })
                 }
                 IntrinsicOperation::IntFromFloat => {
                     let value = self.lower_expr(&args[0], func)?.single();
@@ -1134,8 +1172,6 @@ impl LoweringContext {
                 | IntrinsicOperation::Log
                 | IntrinsicOperation::Log2
                 | IntrinsicOperation::Log10
-                | IntrinsicOperation::DivideInt
-                | IntrinsicOperation::DivideFloat
                 | IntrinsicOperation::PowerInt
                 | IntrinsicOperation::PowerFloat
                 | IntrinsicOperation::Modulo => {
@@ -1157,8 +1193,6 @@ impl LoweringContext {
                         IntrinsicOperation::Log => self.intrinsic_funcs.log,
                         IntrinsicOperation::Log2 => self.intrinsic_funcs.log2,
                         IntrinsicOperation::Log10 => self.intrinsic_funcs.log10,
-                        IntrinsicOperation::DivideInt => self.intrinsic_funcs.divide_int,
-                        IntrinsicOperation::DivideFloat => self.intrinsic_funcs.divide_float,
                         IntrinsicOperation::PowerInt => self.intrinsic_funcs.power_int,
                         IntrinsicOperation::PowerFloat => self.intrinsic_funcs.power_float,
                         IntrinsicOperation::Modulo => self.intrinsic_funcs.modulo,
@@ -1210,7 +1244,12 @@ impl LoweringContext {
                         } else {
                             let zero = func.builder.ins().iconst(types::I64, 0);
                             let (value, overflow) = func.builder.ins().ssub_overflow(zero, value);
-                            self.check_integer_overflow(overflow, func);
+                            self.check_runtime_error(
+                                overflow,
+                                self.intrinsic_funcs.integer_overflow,
+                                &[],
+                                func,
+                            );
                             Some(value)
                         }
                     }

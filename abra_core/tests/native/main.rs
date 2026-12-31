@@ -87,6 +87,9 @@ let min = -9223372036854775808
 assert(max + min == -1, 'addition within bounds')
 assert(min - min == 0, 'subtraction within bounds')
 assert(min * 1 == min, 'multiplication within bounds')
+assert(min / 1 == min, 'division within bounds')
+assert(17 / -5 == -3, 'division truncates toward zero')
+assert(-17 / -5 == 3, 'division with negative operands')
 "#;
     expect_exit_code(src, 0);
 }
@@ -103,6 +106,16 @@ fn integer_arithmetic_overflow() {
         "-9223372036854775808 * 2",
     ] {
         expect_error(src, "error: integer overflow/underflow\n");
+    }
+}
+
+#[test]
+fn division_errors() {
+    for src in ["1 / 0", "-9223372036854775808 / -1"] {
+        expect_error(src, "Integer division by zero or overflow\n");
+    }
+    for src in ["1.0 / 0.0", "1.0 / -0.0", "0.0 / 0.0"] {
+        expect_error(src, "Float division by zero\n");
     }
 }
 
