@@ -401,6 +401,7 @@ pub(crate) fn lower(
         })?,
         None => target_lexicon::HOST,
     };
+    // TODO: why only U64 pointer-width and little-endian again?
     if target.pointer_width() != Ok(PointerWidth::U64)
         || target.endianness() != Ok(Endianness::Little)
     {
@@ -479,16 +480,18 @@ pub(crate) fn lower(
         let mut cl_func_builder_ctx = FunctionBuilderContext::new();
         let mut cl_func_builder =
             FunctionBuilder::new(&mut cl_func_ctx.func, &mut cl_func_builder_ctx);
-        // the IR for the main shim
-        let block = cl_func_builder.create_block();
-        cl_func_builder.switch_to_block(block);
-        cl_func_builder.seal_block(block);
+        // IR
+        let entry_block = cl_func_builder.create_block();
+        cl_func_builder.switch_to_block(entry_block);
+        cl_func_builder.seal_block(entry_block);
+        // call the abra program's main function then return 0
         let callee = ctx
             .module
             .declare_func_in_func(abra_main, cl_func_builder.func);
         cl_func_builder.ins().call(callee, &[]);
         let status = cl_func_builder.ins().iconst(types::I32, 0);
         cl_func_builder.ins().return_(&[status]);
+        // finish up
         cl_func_builder.finalize(config);
         ctx.module.define_function(main, &mut cl_func_ctx).unwrap();
     }
@@ -497,6 +500,8 @@ pub(crate) fn lower(
     let object = TempFile::new();
     fs::write(&object.path, object_contents)?;
 
+    // hacky but compiling abra_runtime/src/lib.rs using rustc to an object file and then statically linking that w/ the binary
+    // TODO: pre-compile the runtime. Maybe use a shared-object for it?
     let runtime_dir = tempfile::tempdir()?;
     let runtime_source = runtime_dir.path().join("abra_runtime.rs");
     // Cranelift supplies main; rustc links the runtime and its Rust dependencies.
@@ -507,7 +512,6 @@ pub(crate) fn lower(
             include_str!("../../abra_runtime/src/lib.rs")
         ),
     )?;
-    // TODO: compiling this every time is bad!
     let mut rustc = Command::new("rustc");
     rustc
         .arg("--edition=2024")
@@ -566,18 +570,22 @@ impl LoweringContext {
             let return_types = self.lower_types(&func.ret_ty);
             let arg_tys: Vec<_> = func.params.iter().map(|param| param.ty.clone()).collect();
             let sig = self.make_func_signature(&arg_tys, &func.ret_ty, func.captures.is_some());
+            // calculate parameter ranges
             let mut parameter_ranges = Vec::with_capacity(func.params.len());
-            let mut start = 0;
-            if return_types.len() > 1 {
-                start += 1;
-            }
-            if func.captures.is_some() {
-                start += 1;
-            }
-            for param in &func.params {
-                let end = start + self.lower_types(&param.ty).len();
-                parameter_ranges.push(start..end);
-                start = end;
+            {
+                let mut start = 0;
+                // first two parameters potentially reserved for (1) return value struct and (2) closure pointer
+                if return_types.len() > 1 {
+                    start += 1;
+                }
+                if func.captures.is_some() {
+                    start += 1;
+                }
+                for param in &func.params {
+                    let end = start + self.lower_types(&param.ty).len();
+                    parameter_ranges.push(start..end);
+                    start = end;
+                }
             }
             let func_id = self
                 .module
@@ -643,7 +651,7 @@ impl LoweringContext {
                 Some(function_context.builder.block_params(entry_block)[0]);
         }
         if let Some(captures) = &func.captures {
-            let index = usize::from(function_context.return_area.is_some());
+            let index = function_context.return_area.is_some() as usize;
             let pointer = function_context.builder.block_params(entry_block)[index];
             let mut offset = 8;
             for capture in captures {
@@ -664,6 +672,7 @@ impl LoweringContext {
         if let ControlFlow::Continue(mut values) =
             self.lower_expr(&func.body, &mut function_context)
         {
+            // TODO: this weird case is only really used for root-level main function and I don't like how ad-hoc that is
             if func.ret_ty == Monotype::Void {
                 values = ValueSeq::none();
             }
@@ -726,7 +735,7 @@ impl LoweringContext {
             .collect()
     }
 
-    fn store_components(
+    fn emit_store(
         &self,
         pointer: Value,
         offset: usize,
@@ -744,7 +753,7 @@ impl LoweringContext {
         }
     }
 
-    fn emit_array_element_pointer(
+    fn emit_load_array_element_pointer(
         &mut self,
         array: Value,
         index: Value,
@@ -769,7 +778,7 @@ impl LoweringContext {
         func: &mut FunctionContext,
     ) -> ValueSeq {
         let types = self.lower_types(ty);
-        let pointer = self.emit_array_element_pointer(array, index, types.len(), func);
+        let pointer = self.emit_load_array_element_pointer(array, index, types.len(), func);
         self.emit_load(pointer, 0, &types, func)
     }
 
@@ -847,7 +856,7 @@ impl LoweringContext {
                 elements: elems,
                 element_ty,
             } => {
-                let components = self.lower_types(element_ty).len();
+                let values_per_element = self.lower_types(element_ty).len();
                 let mut values = Vec::new();
                 for elem in elems {
                     values.extend(self.lower_expr(elem, func)?.iter().copied());
@@ -856,12 +865,12 @@ impl LoweringContext {
                     .builder
                     .ins()
                     .iconst(types::I64, i64::try_from(elems.len()).unwrap());
-                let components = func
+                let values_per_element = func
                     .builder
                     .ins()
-                    .iconst(types::I64, i64::try_from(components).unwrap());
+                    .iconst(types::I64, i64::try_from(values_per_element).unwrap());
                 let callee = func.function_ref(self.intrinsic_funcs.array_new, &mut self.module);
-                let call = func.builder.ins().call(callee, &[len, components]);
+                let call = func.builder.ins().call(callee, &[len, values_per_element]);
                 let array = func.builder.inst_results(call)[0];
                 let values: ValueSeq = values.into();
                 if !values.is_empty() {
@@ -869,7 +878,7 @@ impl LoweringContext {
                         func.function_ref(self.intrinsic_funcs.array_data, &mut self.module);
                     let call = func.builder.ins().call(callee, &[array]);
                     let pointer = func.builder.inst_results(call)[0];
-                    self.store_components(pointer, 0, &values, func);
+                    self.emit_store(pointer, 0, &values, func);
                 }
                 Some(array)
             }
@@ -906,7 +915,7 @@ impl LoweringContext {
                     func.function_ref(self.intrinsic_funcs.alloc_aggregate, &mut self.module);
                 let call = func.builder.ins().call(callee, &[size]);
                 let pointer = func.builder.inst_results(call)[0];
-                self.store_components(pointer, 0, &values, func);
+                self.emit_store(pointer, 0, &values, func);
                 Some(pointer)
             }
             ExprKind::FieldAccess {
@@ -932,8 +941,9 @@ impl LoweringContext {
                     let array = self.lower_expr(&args[0], func)?.single();
                     let index = self.lower_expr(&args[1], func)?.single();
                     let values = self.lower_expr(&args[2], func)?;
-                    let pointer = self.emit_array_element_pointer(array, index, values.len(), func);
-                    self.store_components(pointer, 0, &values, func);
+                    let pointer =
+                        self.emit_load_array_element_pointer(array, index, values.len(), func);
+                    self.emit_store(pointer, 0, &values, func);
                     None
                 }
                 IntrinsicOperation::ArrayPush => {
@@ -947,7 +957,7 @@ impl LoweringContext {
                         func.function_ref(self.intrinsic_funcs.array_push_slot, &mut self.module);
                     let call = func.builder.ins().call(callee, &[array, components]);
                     let pointer = func.builder.inst_results(call)[0];
-                    self.store_components(pointer, 0, &values, func);
+                    self.emit_store(pointer, 0, &values, func);
                     None
                 }
                 IntrinsicOperation::ArrayPop => {
@@ -1338,7 +1348,7 @@ impl LoweringContext {
                         func.function_ref(self.intrinsic_funcs.alloc_aggregate, &mut self.module);
                     let call = func.builder.ins().call(alloc, &[size]);
                     let pointer = func.builder.inst_results(call)[0];
-                    self.store_components(pointer, 0, &values.into(), func);
+                    self.emit_store(pointer, 0, &values.into(), func);
                     Some(pointer)
                 }
             }
@@ -1666,15 +1676,16 @@ impl LoweringContext {
                     let values = self.lower_expr(rhs, func)?;
                     let pointer = self.lower_expr(receiver, func)?.single();
                     let offset = self.field_offset(field_types, *field_index);
-                    self.store_components(pointer, offset, &values, func);
+                    self.emit_store(pointer, offset, &values, func);
                     Vec::new()
                 }
                 ExprKind::IndexAccess { array, index, .. } => {
                     let array = self.lower_expr(array, func)?.single();
                     let index = self.lower_expr(index, func)?.single();
                     let values = self.lower_expr(rhs, func)?;
-                    let pointer = self.emit_array_element_pointer(array, index, values.len(), func);
-                    self.store_components(pointer, 0, &values, func);
+                    let pointer =
+                        self.emit_load_array_element_pointer(array, index, values.len(), func);
+                    self.emit_store(pointer, 0, &values, func);
                     Vec::new()
                 }
                 _ => unimplemented!("{:#?}", lhs.kind),

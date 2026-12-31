@@ -52,15 +52,15 @@ fn resize_array(array: &mut AbraArray, len: usize, components: usize) {
     array.len = len;
 }
 
-/// Creates an array with eight-byte component slots and zeroed element storage.
+/// Creates an array with eight-byte element slots and zeroed element storage.
 #[unsafe(no_mangle)]
-pub extern "C" fn array_new(len: u64, components: u64) -> *mut AbraArray {
+pub extern "C" fn array_new(len: u64, values_per_element: u64) -> *mut AbraArray {
     let len = usize::try_from(len)
         .ok()
         .filter(|&len| len <= i64::MAX as usize)
         .unwrap_or_else(|| fail("Array length is too large"));
     let components =
-        usize::try_from(components).unwrap_or_else(|_| fail("Array element is too large"));
+        usize::try_from(values_per_element).unwrap_or_else(|_| fail("Array element is too large"));
     let mut array = AbraArray {
         len: 0,
         data: Vec::new(),
